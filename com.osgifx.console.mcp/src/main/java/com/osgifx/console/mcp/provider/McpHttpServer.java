@@ -20,6 +20,7 @@ import static org.osgi.service.component.annotations.ReferencePolicy.STATIC;
 
 import java.io.IOException;
 import java.net.ServerSocket;
+import java.net.URI;
 import java.nio.charset.StandardCharsets;
 import java.util.List;
 import java.util.Map;
@@ -387,13 +388,25 @@ public class McpHttpServer implements FxMcpServer {
         }
     }
 
-    private boolean isOriginAllowed(final String origin) {
+    boolean isOriginAllowed(final String origin) {
         if (origin == null) {
             return true;
         }
-        return origin.startsWith("http://localhost") || origin.startsWith("https://localhost")
-                || origin.startsWith("http://127.0.0.1") || origin.startsWith("https://127.0.0.1")
-                || origin.startsWith("http://[::1]") || origin.startsWith("https://[::1]") || "null".equals(origin);
+        try {
+            final URI    uri    = new URI(origin);
+            final String scheme = uri.getScheme();
+            final String host   = uri.getHost();
+            if (scheme == null || host == null || uri.getUserInfo() != null) {
+                return false;
+            }
+            if (!"http".equalsIgnoreCase(scheme) && !"https".equalsIgnoreCase(scheme)) {
+                return false;
+            }
+            return "localhost".equalsIgnoreCase(host) || "127.0.0.1".equals(host) || "[::1]".equals(host)
+                    || "::1".equals(host);
+        } catch (final Exception _) {
+            return false;
+        }
     }
 
     private boolean acceptsEventStream(final HTTPRequest req) {
