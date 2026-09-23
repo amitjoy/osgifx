@@ -127,12 +127,15 @@ public class McpHttpServer implements FxMcpServer {
                 return;
             }
 
-            // CORS Headers
-            res.setHeader("Access-Control-Allow-Origin", origin != null ? origin : "*");
-            res.setHeader("Access-Control-Allow-Methods", "GET, POST, DELETE, OPTIONS");
-            res.setHeader("Access-Control-Allow-Headers",
-                    "Content-Type, Authorization, Accept, MCP-Protocol-Version, Mcp-Session-Id, MCP-Session-Id, Last-Event-ID");
-            res.setHeader("Access-Control-Expose-Headers", "MCP-Protocol-Version, Mcp-Session-Id, MCP-Session-Id");
+            // CORS Headers — only reflect validated loopback origins (never '*')
+            if (origin != null) {
+                res.setHeader("Access-Control-Allow-Origin", origin);
+                res.setHeader("Vary", "Origin");
+                res.setHeader("Access-Control-Allow-Methods", "GET, POST, DELETE, OPTIONS");
+                res.setHeader("Access-Control-Allow-Headers",
+                        "Content-Type, Authorization, Accept, MCP-Protocol-Version, Mcp-Session-Id, MCP-Session-Id, Last-Event-ID");
+                res.setHeader("Access-Control-Expose-Headers", "MCP-Protocol-Version, Mcp-Session-Id, MCP-Session-Id");
+            }
 
             if (HTTPMethod.OPTIONS == req.getMethod()) {
                 res.setStatus(200);
