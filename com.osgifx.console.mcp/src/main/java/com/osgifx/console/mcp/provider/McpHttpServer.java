@@ -76,15 +76,34 @@ public class McpHttpServer implements FxMcpServer {
     private final Map<String, ConnectionContext> activeSseConnections = new ConcurrentHashMap<>();
     private final Lock                           sseConnectionsLock   = new ReentrantLock();
     private final AtomicLong                     eventIdCounter       = new AtomicLong(0);
+    long                                         sseKeepAliveSeconds  = 15L;
 
     // Helper class to hold response, lock, and condition for each SSE connection
     private static class ConnectionContext {
         final HTTPResponse res;
         final Lock         lock      = new ReentrantLock();
         final Condition    condition = lock.newCondition();
+        volatile boolean   closed;
 
         ConnectionContext(HTTPResponse res) {
             this.res = res;
+        }
+    }
+
+    int activeSseConnectionCount() {
+        return activeSseConnections.size();
+    }
+
+    private void closeSseConnection(final String sessionId, final ConnectionContext ctx) {
+        if (sessionId != null) {
+            activeSseConnections.remove(sessionId, ctx);
+        }
+        ctx.lock.lock();
+        try {
+            ctx.closed = true;
+            ctx.condition.signalAll();
+        } finally {
+            ctx.lock.unlock();
         }
     }
 
@@ -211,14 +230,8 @@ public class McpHttpServer implements FxMcpServer {
         // Signal all waiting SSE connections to close
         sseConnectionsLock.lock();
         try {
-            activeSseConnections.values().forEach(ctx -> {
-                ctx.lock.lock();
-                try {
-                    ctx.condition.signalAll();
-                } finally {
-                    ctx.lock.unlock();
-                }
-            });
+            activeSseConnections.forEach(this::closeSseConnection);
+            activeSseConnections.clear();
         } finally {
             sseConnectionsLock.unlock();
         }
