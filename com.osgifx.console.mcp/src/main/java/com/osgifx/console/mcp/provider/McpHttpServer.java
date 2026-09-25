@@ -248,17 +248,21 @@ public class McpHttpServer implements FxMcpServer {
         final String sseData = "id: " + eventId + "\nevent: message\ndata: " + message + "\n\n";
         final byte[] bytes   = sseData.getBytes(StandardCharsets.UTF_8);
 
-        // Iterate safely over active connections
-        activeSseConnections.values().forEach(ctx -> {
+        // Iterate safely over active connections and evict dead sessions on write error
+        activeSseConnections.forEach((sessionId, ctx) -> {
+            ctx.lock.lock();
             try {
-                // Note: Writing to the output stream from a different thread while the handlers
-                // are blocked might require the underlying server to support concurrent IO.
-                // FusionAuth HTTP server's response output stream should be thread-safe for writing.
+                if (ctx.closed) {
+                    return;
+                }
                 ctx.res.getOutputStream().write(bytes);
                 ctx.res.flush();
             } catch (final IOException e) {
-                logger.atWarning().withException(e).log("Failed to broadcast to SSE client");
-                // Client managed by handler thread lock; will exit on write failure
+                logger.atWarning().withException(e).log("Failed to broadcast to SSE client; closing session: %s",
+                        sessionId);
+                closeSseConnection(sessionId, ctx);
+            } finally {
+                ctx.lock.unlock();
             }
         });
     }
@@ -366,12 +370,18 @@ public class McpHttpServer implements FxMcpServer {
                     if (ctx != null) {
                         final long   eventId = eventIdCounter.incrementAndGet();
                         final String sseData = "id: " + eventId + "\nevent: message\ndata: " + responseJson + "\n\n";
+                        ctx.lock.lock();
                         try {
-                            ctx.res.getOutputStream().write(sseData.getBytes(StandardCharsets.UTF_8));
-                            ctx.res.flush();
+                            if (!ctx.closed) {
+                                ctx.res.getOutputStream().write(sseData.getBytes(StandardCharsets.UTF_8));
+                                ctx.res.flush();
+                            }
                         } catch (final IOException e) {
                             logger.atWarning().withException(e).log("Failed to write to SSE client for session: %s",
                                     sessionId);
+                            closeSseConnection(sessionId, ctx);
+                        } finally {
+                            ctx.lock.unlock();
                         }
                     } else {
                         logger.atWarning().log("SSE Connection not found for session: %s", sessionId);
