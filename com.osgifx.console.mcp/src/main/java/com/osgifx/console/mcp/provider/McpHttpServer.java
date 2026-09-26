@@ -26,6 +26,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.locks.Condition;
 import java.util.concurrent.locks.Lock;
@@ -310,19 +311,25 @@ public class McpHttpServer implements FxMcpServer {
                 logger.atDebug().log("Emitted traditional SSE endpoint: %s", endpointUri);
             }
 
-            // Keep connection open by blocking
+            // Keep connection open and emit periodic SSE keep-alive comments to detect disconnected sockets
+            final byte[] keepAliveBytes = ": keep-alive\n\n".getBytes(StandardCharsets.UTF_8);
             try {
                 ctx.lock.lock();
                 try {
-                    // Wait indefinitely until server stop or client disconnect
-                    ctx.condition.await();
+                    while (!ctx.closed) {
+                        final boolean signaled = ctx.condition.await(sseKeepAliveSeconds, TimeUnit.SECONDS);
+                        if (!signaled && !ctx.closed) {
+                            res.getOutputStream().write(keepAliveBytes);
+                            res.flush();
+                        }
+                    }
                 } finally {
                     ctx.lock.unlock();
                 }
             } catch (final InterruptedException _) {
                 Thread.currentThread().interrupt();
             } finally {
-                activeSseConnections.remove(sessionId);
+                activeSseConnections.remove(sessionId, ctx);
             }
         } catch (final IOException e) {
             // Client likely disconnected, which is normal behavior
