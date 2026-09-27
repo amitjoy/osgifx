@@ -60,11 +60,15 @@ public class ExecGogoCommandsTool implements McpTool {
 
     @Override
     public Object execute(final Map<String, Object> args) throws Exception {
-        final var command = (String) args.get("command");
+        final var command = args == null ? null : (String) args.get("command");
+        if (command == null || command.isBlank()) {
+            return "Error: Command cannot be null or blank";
+        }
 
         logger.atInfo().log("Executing Gogo command: %s", command);
 
-        final var agent = supervisor.getAgent();
+        final var currentSupervisor = supervisor;
+        final var agent             = currentSupervisor == null ? null : currentSupervisor.getAgent();
         if (agent == null) {
             logger.atWarning().log("Agent is not connected");
             return "Error: Agent is not connected";
