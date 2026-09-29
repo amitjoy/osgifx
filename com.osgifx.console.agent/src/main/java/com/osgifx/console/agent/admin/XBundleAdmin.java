@@ -265,8 +265,12 @@ public final class XBundleAdmin extends AbstractSnapshotAdmin<XBundleDTO> {
             logger.atWarn().msg("Bundle context is null").log();
             return null;
         }
-        if (fileName.contains("..")) {
-            throw new IllegalArgumentException("Path traversal is not allowed in fileName");
+        if (fileName == null || fileName.trim().isEmpty()) {
+            throw new IllegalArgumentException("fileName must not be null or empty");
+        }
+        if (fileName.indexOf('\0') >= 0 || fileName.startsWith("/") || fileName.startsWith("\\")
+                || new File(fileName).isAbsolute() || fileName.contains("..")) {
+            throw new IllegalArgumentException("Path traversal or absolute path is not allowed in fileName");
         }
         final Bundle bundle = context.getBundle(bundleId);
         if (bundle == null) {
