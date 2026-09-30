@@ -36,6 +36,7 @@ import static org.osgi.framework.wiring.BundleRevision.PACKAGE_NAMESPACE;
 
 import java.io.File;
 import java.net.URL;
+import java.nio.file.Path;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -282,8 +283,17 @@ public final class XBundleAdmin extends AbstractSnapshotAdmin<XBundleDTO> {
             logger.atWarn().msg("Bundle '{}' does not have an active BundleContext").arg(bundleId).log();
             return null;
         }
+        final File dataRoot = bundleContext.getDataFile("");
         final File dataFile = bundleContext.getDataFile(fileName);
-        if (dataFile == null || !dataFile.exists() || !dataFile.isFile()) {
+        if (dataRoot == null || dataFile == null) {
+            return null;
+        }
+        final Path rootPath   = dataRoot.getCanonicalFile().toPath().normalize();
+        final Path targetPath = dataFile.getCanonicalFile().toPath().normalize();
+        if (!targetPath.startsWith(rootPath) || targetPath.equals(rootPath)) {
+            throw new SecurityException("Access outside bundle data directory is not permitted");
+        }
+        if (!dataFile.exists() || !dataFile.isFile()) {
             return null;
         }
         return IO.collect(dataFile);
