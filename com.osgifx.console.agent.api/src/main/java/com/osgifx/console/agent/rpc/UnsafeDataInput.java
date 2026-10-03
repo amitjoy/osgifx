@@ -35,12 +35,22 @@ public class UnsafeDataInput implements Closeable {
     private final int    limit;
 
     public UnsafeDataInput(byte[] buffer) {
+        if (buffer == null) {
+            throw new NullPointerException("buffer cannot be null");
+        }
         this.buffer   = buffer;
         this.position = 0;
         this.limit    = buffer.length;
     }
 
     public UnsafeDataInput(byte[] buffer, int offset, int length) {
+        if (buffer == null) {
+            throw new NullPointerException("buffer cannot be null");
+        }
+        if (offset < 0 || length < 0 || offset > buffer.length - length) {
+            throw new IndexOutOfBoundsException(
+                    "Invalid buffer range: offset=" + offset + ", length=" + length + ", capacity=" + buffer.length);
+        }
         this.buffer   = buffer;
         this.position = offset;
         this.limit    = offset + length;
