@@ -108,9 +108,13 @@ public class UnsafeDataInput implements Closeable {
         if (len == -1) {
             return null;
         }
+        if (len < -1) {
+            throw new IllegalArgumentException("Negative byte array length: " + len);
+        }
         if (len == 0) {
             return new byte[0];
         }
+        ensureRemaining(len);
         byte[] v = new byte[len];
         UnsafeMemory.copyMemory(buffer, ARRAY_BASE_OFFSET + position, v, ARRAY_BASE_OFFSET, len);
         position += len;
@@ -122,9 +126,13 @@ public class UnsafeDataInput implements Closeable {
         if (len == -1) {
             return null;
         }
+        if (len < -1) {
+            throw new IllegalArgumentException("Negative string length: " + len);
+        }
         if (len == 0) {
             return "";
         }
+        ensureRemaining(len);
 
         // Optimistically check for pure ASCII
         boolean isAscii = true;
