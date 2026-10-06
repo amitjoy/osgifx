@@ -18,6 +18,7 @@ package com.osgifx.console.supervisor.snapshot;
 import static com.osgifx.console.supervisor.snapshot.SnapshotAgent.PID;
 
 import java.io.FileReader;
+import java.nio.charset.StandardCharsets;
 import java.util.Collection;
 import java.util.Collections;
 import java.util.List;
@@ -76,13 +77,14 @@ public final class SnapshotAgent implements Agent {
     @Activate
     @Modified
     void init(final Configuration configuration) {
-        if (configuration.location() == null) {
+        if (configuration == null || configuration.location() == null || configuration.location().isBlank()) {
+            snapshotDTO = null;
             return;
         }
         // using gson as a field variable in a component seems very luring but it leads to classloader leaks
         final var gson = new Gson();
-        try {
-            final var reader = new JsonReader(new FileReader(configuration.location()));
+        try (final var fileReader = new FileReader(configuration.location(), StandardCharsets.UTF_8);
+                final var reader = new JsonReader(fileReader)) {
             snapshotDTO = gson.fromJson(reader, SnapshotDTO.class);
         } catch (final Exception e) {
             throw ExceptionUtils.wrap(e);
