@@ -194,37 +194,44 @@ public final class SnapshotAgent implements Agent {
 
     @Override
     public List<XBundleDTO> getAllBundles() {
-        return snapshotDTO.bundles;
+        final var dto = snapshotDTO;
+        return dto == null || dto.bundles == null ? Collections.emptyList() : dto.bundles;
     }
 
     @Override
     public List<XComponentDTO> getAllComponents() {
-        return snapshotDTO.components;
+        final var dto = snapshotDTO;
+        return dto == null || dto.components == null ? Collections.emptyList() : dto.components;
     }
 
     @Override
     public List<XConfigurationDTO> getAllConfigurations() {
-        return snapshotDTO.configurations;
+        final var dto = snapshotDTO;
+        return dto == null || dto.configurations == null ? Collections.emptyList() : dto.configurations;
     }
 
     @Override
     public List<XPropertyDTO> getAllProperties() {
-        return snapshotDTO.properties;
+        final var dto = snapshotDTO;
+        return dto == null || dto.properties == null ? Collections.emptyList() : dto.properties;
     }
 
     @Override
     public List<XServiceDTO> getAllServices() {
-        return snapshotDTO.services;
+        final var dto = snapshotDTO;
+        return dto == null || dto.services == null ? Collections.emptyList() : dto.services;
     }
 
     @Override
     public List<XThreadDTO> getAllThreads() {
-        return snapshotDTO.threads;
+        final var dto = snapshotDTO;
+        return dto == null || dto.threads == null ? Collections.emptyList() : dto.threads;
     }
 
     @Override
     public XDmtNodeDTO readDmtNode(final String rootURI) {
-        return snapshotDTO.dmtNodes;
+        final var dto = snapshotDTO;
+        return dto == null ? null : dto.dmtNodes;
     }
 
     @Override
@@ -289,7 +296,8 @@ public final class SnapshotAgent implements Agent {
 
     @Override
     public XMemoryInfoDTO getMemoryInfo() {
-        return snapshotDTO.memoryInfo;
+        final var dto = snapshotDTO;
+        return dto == null ? null : dto.memoryInfo;
     }
 
     @Override
@@ -314,12 +322,14 @@ public final class SnapshotAgent implements Agent {
 
     @Override
     public List<XRoleDTO> getAllRoles() {
-        return snapshotDTO.roles;
+        final var dto = snapshotDTO;
+        return dto == null || dto.roles == null ? Collections.emptyList() : dto.roles;
     }
 
     @Override
     public List<XHealthCheckDTO> getAllHealthChecks() {
-        return snapshotDTO.healthChecks;
+        final var dto = snapshotDTO;
+        return dto == null || dto.healthChecks == null ? Collections.emptyList() : dto.healthChecks;
     }
 
     @Override
@@ -334,37 +344,44 @@ public final class SnapshotAgent implements Agent {
 
     @Override
     public Set<XBundleDTO> getClassloaderLeaks() {
-        return snapshotDTO.classloaderLeaks;
+        final var dto = snapshotDTO;
+        return dto == null || dto.classloaderLeaks == null ? Collections.emptySet() : dto.classloaderLeaks;
     }
 
     @Override
     public List<XHttpComponentDTO> getHttpComponents() {
-        return snapshotDTO.httpComponents;
+        final var dto = snapshotDTO;
+        return dto == null || dto.httpComponents == null ? Collections.emptyList() : dto.httpComponents;
     }
 
     @Override
     public List<XJaxRsComponentDTO> getJaxRsComponents() {
-        return snapshotDTO.jaxRsComponents;
+        final var dto = snapshotDTO;
+        return dto == null || dto.jaxRsComponents == null ? Collections.emptyList() : dto.jaxRsComponents;
     }
 
     @Override
     public List<XCdiContainerDTO> getCdiContainers() {
-        return snapshotDTO.cdiContainers;
+        final var dto = snapshotDTO;
+        return dto == null || dto.cdiContainers == null ? Collections.emptyList() : dto.cdiContainers;
     }
 
     @Override
     public List<XBundleLoggerContextDTO> getBundleLoggerContexts() {
-        return snapshotDTO.bundleLoggerContexts;
+        final var dto = snapshotDTO;
+        return dto == null || dto.bundleLoggerContexts == null ? Collections.emptyList() : dto.bundleLoggerContexts;
     }
 
     @Override
     public XHeapUsageDTO getHeapUsage() {
-        return snapshotDTO.heapUsage;
+        final var dto = snapshotDTO;
+        return dto == null ? null : dto.heapUsage;
     }
 
     @Override
     public RuntimeDTO getRuntimeDTO() {
-        return snapshotDTO.runtime;
+        final var dto = snapshotDTO;
+        return dto == null ? null : dto.runtime;
     }
 
     @Override
@@ -454,12 +471,14 @@ public final class SnapshotAgent implements Agent {
 
     @Override
     public List<XRuntimeCapabilityDTO> getRuntimeCapabilities() {
-        return List.of();
+        final var dto = snapshotDTO;
+        return dto == null || dto.runtimeCapabilities == null ? Collections.emptyList() : dto.runtimeCapabilities;
     }
 
     @Override
     public List<XConditionDTO> getAllConditions() {
-        return snapshotDTO.conditions;
+        final var dto = snapshotDTO;
+        return dto == null || dto.conditions == null ? Collections.emptyList() : dto.conditions;
     }
 
     @Override
