@@ -493,100 +493,119 @@ public final class SnapshotAgent implements Agent {
 
     @Override
     public byte[] conditions() {
-        return encode(snapshotDTO.conditions);
+        final var dto = snapshotDTO;
+        return dto == null ? new byte[0] : encode(dto.conditions);
     }
 
     @Override
     public byte[] bundles() {
-        return encode(snapshotDTO.bundles);
+        final var dto = snapshotDTO;
+        return dto == null ? new byte[0] : encode(dto.bundles);
     }
 
     @Override
     public byte[] components() {
-        return encode(snapshotDTO.components);
+        final var dto = snapshotDTO;
+        return dto == null ? new byte[0] : encode(dto.components);
     }
 
     @Override
     public byte[] services() {
-        return encode(snapshotDTO.services);
+        final var dto = snapshotDTO;
+        return dto == null ? new byte[0] : encode(dto.services);
     }
 
     @Override
     public byte[] configurations() {
-        return encode(snapshotDTO.configurations);
+        final var dto = snapshotDTO;
+        return dto == null ? new byte[0] : encode(dto.configurations);
     }
 
     @Override
     public byte[] properties() {
-        return encode(snapshotDTO.properties);
+        final var dto = snapshotDTO;
+        return dto == null ? new byte[0] : encode(dto.properties);
     }
 
     @Override
     public byte[] threads() {
-        return encode(snapshotDTO.threads);
+        final var dto = snapshotDTO;
+        return dto == null ? new byte[0] : encode(dto.threads);
     }
 
     @Override
     public byte[] roles() {
-        return encode(snapshotDTO.roles);
+        final var dto = snapshotDTO;
+        return dto == null ? new byte[0] : encode(dto.roles);
     }
 
     @Override
     public byte[] healthChecks() {
-        return encode(snapshotDTO.healthChecks);
+        final var dto = snapshotDTO;
+        return dto == null ? new byte[0] : encode(dto.healthChecks);
     }
 
     @Override
     public byte[] httpComponents() {
-        return encode(snapshotDTO.httpComponents);
+        final var dto = snapshotDTO;
+        return dto == null ? new byte[0] : encode(dto.httpComponents);
     }
 
     @Override
     public byte[] jaxRsComponents() {
-        return encode(snapshotDTO.jaxRsComponents);
+        final var dto = snapshotDTO;
+        return dto == null ? new byte[0] : encode(dto.jaxRsComponents);
     }
 
     @Override
     public byte[] cdiContainers() {
-        return encode(snapshotDTO.cdiContainers);
+        final var dto = snapshotDTO;
+        return dto == null ? new byte[0] : encode(dto.cdiContainers);
     }
 
     @Override
     public byte[] bundleLoggerContexts() {
-        return encode(snapshotDTO.bundleLoggerContexts);
+        final var dto = snapshotDTO;
+        return dto == null ? new byte[0] : encode(dto.bundleLoggerContexts);
     }
 
     @Override
     public byte[] runtime() {
-        return encode(snapshotDTO.runtime);
+        final var dto = snapshotDTO;
+        return dto == null ? new byte[0] : encode(dto.runtime);
     }
 
     @Override
     public byte[] heapUsage() {
-        return encode(snapshotDTO.heapUsage);
+        final var dto = snapshotDTO;
+        return dto == null ? new byte[0] : encode(dto.heapUsage);
     }
 
     @Override
     public byte[] bundle(long id) {
-        if (snapshotDTO.bundles != null) {
-            return snapshotDTO.bundles.stream().filter(b -> b.id == id).findFirst().map(this::encode).orElse(null);
+        final var dto = snapshotDTO;
+        if (dto != null && dto.bundles != null) {
+            return dto.bundles.stream().filter(b -> b.id == id).findFirst().map(this::encode).orElse(null);
         }
         return null;
     }
 
     @Override
     public byte[] leaks() {
-        return encode(snapshotDTO.classloaderLeaks);
+        final var dto = snapshotDTO;
+        return dto == null ? new byte[0] : encode(dto.classloaderLeaks);
     }
 
     @Override
     public byte[] runtimeCapabilities() {
-        return encode(snapshotDTO.runtimeCapabilities);
+        final var dto = snapshotDTO;
+        return dto == null ? new byte[0] : encode(dto.runtimeCapabilities);
     }
 
     @Override
     public byte[] remoteServices() {
-        return encode(snapshotDTO.remoteServices);
+        final var dto = snapshotDTO;
+        return dto == null ? new byte[0] : encode(dto.remoteServices);
     }
 
     private byte[] encode(Object data) {
