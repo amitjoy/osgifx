@@ -259,9 +259,8 @@ public final class RuntimeDataProvider implements DataProvider {
 
     @Override
     public CompletableFuture<RuntimeDTO> readRuntimeDTO() {
-        final var agent = supervisor.getAgent();
+        final var agent = connectedAgent();
         if (agent == null) {
-            logger.atWarning().log("Agent not connected");
             return null;
         }
         return executor.supplyAsync(agent::getRuntimeDTO);
@@ -269,9 +268,8 @@ public final class RuntimeDataProvider implements DataProvider {
 
     @Override
     public CompletableFuture<XHeapUsageDTO> heapUsage() {
-        final var agent = supervisor.getAgent();
+        final var agent = connectedAgent();
         if (agent == null) {
-            logger.atWarning().log("Agent not connected");
             return null;
         }
         return executor.supplyAsync(agent::getHeapUsage);
