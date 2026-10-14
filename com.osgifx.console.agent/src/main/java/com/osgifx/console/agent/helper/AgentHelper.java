@@ -42,6 +42,8 @@ import aQute.lib.converter.TypeReference;
  */
 public final class AgentHelper {
 
+    private static final Pattern VAR_PATTERN = Pattern.compile("\\{([^}]+)\\}");
+
     private AgentHelper() {
         throw new IllegalAccessError("Cannot be instantiated");
     }
@@ -64,8 +66,7 @@ public final class AgentHelper {
         if (text == null || text.isEmpty()) {
             return text;
         }
-        final Pattern      pattern = Pattern.compile("\\{([^}]+)\\}");
-        final Matcher      matcher = pattern.matcher(text);
+        final Matcher      matcher = VAR_PATTERN.matcher(text);
         final StringBuffer sb      = new StringBuffer();
         while (matcher.find()) {
             final String key   = matcher.group(1);
