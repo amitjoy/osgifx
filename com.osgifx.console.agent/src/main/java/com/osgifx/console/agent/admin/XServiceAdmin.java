@@ -121,8 +121,9 @@ public final class XServiceAdmin extends AbstractSnapshotAdmin<XServiceDTO> {
         dto.id     = (Long) ref.getProperty(SERVICE_ID);
         dto.bundle = ref.getBundle().getBundleId();
 
-        dto.properties = new HashMap<>();
-        for (final String key : ref.getPropertyKeys()) {
+        final String[] keys = ref.getPropertyKeys();
+        dto.properties = new HashMap<>((int) (keys.length / 0.75f) + 1);
+        for (final String key : keys) {
             dto.properties.put(key, ref.getProperty(key));
         }
 
@@ -170,7 +171,10 @@ public final class XServiceAdmin extends AbstractSnapshotAdmin<XServiceDTO> {
     }
 
     private List<XBundleInfoDTO> getUsingBundles(final long[] usingBundles, final BundleContext context) {
-        final List<XBundleInfoDTO> bundles = new ArrayList<>();
+        if (usingBundles == null || usingBundles.length == 0) {
+            return java.util.Collections.emptyList();
+        }
+        final List<XBundleInfoDTO> bundles = new ArrayList<>(usingBundles.length);
         for (final long id : usingBundles) {
             final String bsn = bsn(id, context);
 
