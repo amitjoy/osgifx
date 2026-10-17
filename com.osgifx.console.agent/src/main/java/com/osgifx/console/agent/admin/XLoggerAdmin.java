@@ -96,13 +96,13 @@ public final class XLoggerAdmin extends AbstractSnapshotAdmin<XBundleLoggerConte
             logger.atDebug().msg(serviceUnavailable(LOGGER_ADMIN)).log();
             return Collections.emptyList();
         }
-        final List<XBundleLoggerContextDTO> loggerContexts = new ArrayList<>();
-        final LoggerContext                 rootContext    = loggerAdmin.getLoggerContext(null);
-        final LogLevel                      rootLogLevel   = rootContext.getLogLevels().get(ROOT_LOGGER_NAME);
+        final Bundle[]                            bundles        = context.getBundles();
+        final List<XBundleLoggerContextDTO>       loggerContexts = new ArrayList<>(bundles.length);
+        final LoggerContext                       rootContext    = loggerAdmin.getLoggerContext(null);
+        final LogLevel                            rootLogLevel   = rootContext.getLogLevels().get(ROOT_LOGGER_NAME);
+        final Map<String, Map<String, LogLevel>>  contextCache   = new HashMap<>((int) (bundles.length / 0.75f) + 1);
 
-        final Map<String, Map<String, LogLevel>> contextCache = new HashMap<>();
-
-        for (final Bundle bundle : context.getBundles()) {
+        for (final Bundle bundle : bundles) {
             final String bsn = bundle.getSymbolicName();
 
             final XBundleLoggerContextDTO bundleLoggerContext = new XBundleLoggerContextDTO();
