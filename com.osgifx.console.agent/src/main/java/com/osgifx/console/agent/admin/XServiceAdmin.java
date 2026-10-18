@@ -163,9 +163,12 @@ public final class XServiceAdmin extends AbstractSnapshotAdmin<XServiceDTO> {
         return Arrays.asList((String[]) objectClass);
     }
 
-    private String arrayToString(final Object value) {
-        if (value instanceof String[]) {
-            return Arrays.asList((String[]) value).toString();
+    static String arrayToString(final Object value) {
+        if (value == null) {
+            return "";
+        }
+        if (value instanceof Object[]) {
+            return Arrays.deepToString((Object[]) value);
         }
         return value.toString();
     }
