@@ -55,6 +55,7 @@ import com.osgifx.console.agent.helper.ThreadFactoryBuilder;
 import com.osgifx.console.agent.provider.AgentServer;
 import com.osgifx.console.agent.provider.ClassloaderLeakDetector;
 import com.osgifx.console.agent.provider.PackageWirings;
+import com.osgifx.console.agent.redirector.RedirectOutput;
 import com.osgifx.console.agent.rpc.RemoteRPC;
 import com.osgifx.console.agent.rpc.mqtt.MqttRPC;
 import com.osgifx.console.agent.rpc.socket.SocketRPC;
@@ -366,6 +367,7 @@ public final class Activator implements BundleActivator {
         stopSocketAgent();
         stopMqttAgent();
         agents.forEach(IO::close);
+        RedirectOutput.shutdownTimer();
         module.di().getInstance(ClassloaderLeakDetector.class).stop();
         module.stop();
     }

@@ -34,7 +34,8 @@ import com.osgifx.console.agent.provider.AgentServer;
  */
 public final class RedirectOutput extends PrintStream {
 
-    private static Timer                      timer      = new Timer();
+    private static Timer                      timer;
+    private static final Object               TIMER_LOCK = new Object();
     private final List<AgentServer>           agents;
     private final PrintStream                 out;
     private StringBuilder                     sb         = new StringBuilder();
@@ -99,6 +100,25 @@ public final class RedirectOutput extends PrintStream {
         }
     }
 
+    private static Timer getOrCreateTimer() {
+        synchronized (TIMER_LOCK) {
+            if (timer == null) {
+                timer = new Timer("osgifx-redirect-output", true);
+            }
+            return timer;
+        }
+    }
+
+    public static void shutdownTimer() {
+        synchronized (TIMER_LOCK) {
+            if (timer != null) {
+                timer.cancel();
+                timer.purge();
+                timer = null;
+            }
+        }
+    }
+
     private void flushConditional() {
         lock.lock();
         try {
@@ -117,7 +137,7 @@ public final class RedirectOutput extends PrintStream {
                     flush();
                 }
             };
-            timer.schedule(active, 300);
+            getOrCreateTimer().schedule(active, 300);
         } finally {
             lock.unlock();
         }
@@ -162,6 +182,16 @@ public final class RedirectOutput extends PrintStream {
 
     @Override
     public void close() {
+        lock.lock();
+        try {
+            if (active != null) {
+                active.cancel();
+                active = null;
+            }
+        } finally {
+            lock.unlock();
+        }
+        flush();
         super.close();
     }
 
