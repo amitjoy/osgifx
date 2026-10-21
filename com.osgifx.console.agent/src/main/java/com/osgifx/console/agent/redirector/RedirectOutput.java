@@ -24,6 +24,7 @@ import java.util.List;
 import java.util.Timer;
 import java.util.TimerTask;
 import java.util.concurrent.locks.ReentrantLock;
+import java.util.regex.Pattern;
 
 import com.osgifx.console.agent.provider.AgentServer;
 
@@ -34,6 +35,7 @@ import com.osgifx.console.agent.provider.AgentServer;
  */
 public final class RedirectOutput extends PrintStream {
 
+    private static final Pattern              PROMPT_PATTERN = Pattern.compile("^>.*$");
     private static Timer                      timer;
     private static final Object               TIMER_LOCK = new Object();
     private final List<AgentServer>           agents;
@@ -205,7 +207,7 @@ public final class RedirectOutput extends PrintStream {
 
     private void setLastOutput(String out) {
         if (out != null && !out.isEmpty()) {
-            out = out.replaceAll("^>.*$", "");
+            out = PROMPT_PATTERN.matcher(out).replaceAll("");
             if (!out.isEmpty() && !out.startsWith("true")) {
                 lastOutput = out;
             }
