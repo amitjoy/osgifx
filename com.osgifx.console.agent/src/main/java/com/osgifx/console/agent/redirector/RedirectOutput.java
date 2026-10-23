@@ -40,10 +40,10 @@ public final class RedirectOutput extends PrintStream {
     private static final Object               TIMER_LOCK = new Object();
     private final List<AgentServer>           agents;
     private final PrintStream                 out;
-    private StringBuilder                     sb         = new StringBuilder();
-    private final boolean                     err;
-    private static final ThreadLocal<Boolean> onStack    = new ThreadLocal<>();
-    private TimerTask                         active;
+    private StringBuilder                       sb         = new StringBuilder();
+    private final boolean                       err;
+    private static final ThreadLocal<boolean[]> ON_STACK   = ThreadLocal.withInitial(() -> new boolean[1]);
+    private TimerTask                           active;
     private String                            lastOutput = "";
     private final ReentrantLock               lock       = new ReentrantLock();
 
@@ -88,17 +88,19 @@ public final class RedirectOutput extends PrintStream {
             throw new IndexOutOfBoundsException();
         }
         out.write(b, off, len);
-        if (onStack.get() == null) {
-            onStack.set(true);
+        final boolean[] inWrite = ON_STACK.get();
+        if (!inWrite[0]) {
+            inWrite[0] = true;
             try {
                 sb.append(new String(b, off, len, UTF_8)); // explicit UTF-8 encoding
                 flushConditional();
             } catch (final Exception e) {
+                // ignore stream buffering failure to avoid recursive logging
             } finally {
-                onStack.remove();
+                inWrite[0] = false;
             }
         } else {
-            out.println("[recursive output] " + new String(b, off, len));
+            out.println("[recursive output] " + new String(b, off, len, UTF_8));
         }
     }
 
