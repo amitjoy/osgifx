@@ -229,10 +229,6 @@ public final class Activator implements BundleActivator {
         mqttRpc      = new MqttRPC<>(bundleContext, Supervisor.class, mqttAgentServer, pubTopic, subTopic,
                                      mqttExecutor);
 
-        module.bindInstance(AgentServer.class, mqttAgentServer);
-        module.bindInstance(RemoteRPC.class, mqttRpc);
-        module.bindInstance(Supervisor.class, mqttRpc.getRemote());
-
         mqttRpc.open();
         mqttAgentServer.setEndpoint(mqttRpc);
 
@@ -323,7 +319,8 @@ public final class Activator implements BundleActivator {
                     agents.add(agentServer);
 
                     final ExecutorService              executor  = newFixedThreadPool();
-                    final SocketRPC<Agent, Supervisor> socketRPC = new SocketRPC<Agent, Supervisor>(Supervisor.class,
+                    final SocketRPC<Agent, Supervisor> socketRPC = new SocketRPC<Agent, Supervisor>(bundleContext,
+                                                                                                    Supervisor.class,
                                                                                                     agentServer, socket,
                                                                                                     executor) {
                                                                      @Override
@@ -332,9 +329,6 @@ public final class Activator implements BundleActivator {
                                                                          super.close();
                                                                      }
                                                                  };
-                    module.bindInstance(AgentServer.class, agentServer);
-                    module.bindInstance(RemoteRPC.class, socketRPC);
-                    module.bindInstance(Supervisor.class, socketRPC.getRemote());
 
                     agentServer.setEndpoint(socketRPC);
                     try {
