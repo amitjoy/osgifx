@@ -326,6 +326,7 @@ public final class Activator implements BundleActivator {
                                                                      @Override
                                                                      public void close() throws IOException {
                                                                          agents.remove(agentServer);
+                                                                         executor.shutdownNow();
                                                                          super.close();
                                                                      }
                                                                  };
@@ -334,6 +335,7 @@ public final class Activator implements BundleActivator {
                     try {
                         socketRPC.run();
                     } finally {
+                        executor.shutdownNow();
                         if (agents.remove(agentServer)) {
                             IO.close(agentServer);
                         }
