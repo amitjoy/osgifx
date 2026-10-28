@@ -177,7 +177,7 @@ public final class Activator implements BundleActivator {
             try {
                 IO.close(a);
             } catch (Exception e) {
-                // ignore
+                logger.atDebug().msg("[OSGi.fx] Error closing socket agent server").throwable(e).log();
             }
         });
         agents.removeIf(a -> a.getRpcType() == SOCKET_RPC);
@@ -259,7 +259,7 @@ public final class Activator implements BundleActivator {
             try {
                 IO.close(a);
             } catch (Exception e) {
-                // ignore
+                logger.atDebug().msg("[OSGi.fx] Error closing MQTT agent server").throwable(e).log();
             }
         });
         agents.removeIf(a -> a.getRpcType() == MQTT_RPC);
