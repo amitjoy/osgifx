@@ -16,6 +16,7 @@
 package com.osgifx.console.api;
 
 import java.lang.reflect.InvocationHandler;
+import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Method;
 
 /**
@@ -84,7 +85,11 @@ public class RpcTrackingProxy implements InvocationHandler {
     public Object invoke(Object proxy, Method method, Object[] args) throws Throwable {
         // Don't track Object methods (toString, equals, hashCode, etc.)
         if (method.getDeclaringClass() == Object.class) {
-            return method.invoke(target, args);
+            try {
+                return method.invoke(target, args);
+            } catch (InvocationTargetException e) {
+                throw e.getTargetException();
+            }
         }
 
         final String methodName = method.getName();
@@ -106,10 +111,12 @@ public class RpcTrackingProxy implements InvocationHandler {
             tracker.completeRpc(trackerId);
 
             return result;
+        } catch (InvocationTargetException e) {
+            final Throwable targetException = e.getTargetException();
+            tracker.failRpc(trackerId, targetException.getMessage());
+            throw targetException;
         } catch (Exception e) {
-            // Mark as failed
-            String errorMsg = e.getCause() != null ? e.getCause().getMessage() : e.getMessage();
-            tracker.failRpc(trackerId, errorMsg);
+            tracker.failRpc(trackerId, e.getMessage());
             throw e;
         }
     }
