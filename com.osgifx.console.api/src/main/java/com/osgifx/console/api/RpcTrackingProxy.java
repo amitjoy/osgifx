@@ -115,9 +115,9 @@ public class RpcTrackingProxy implements InvocationHandler {
             final Throwable targetException = e.getTargetException();
             tracker.failRpc(trackerId, targetException.getMessage());
             throw targetException;
-        } catch (Exception e) {
-            tracker.failRpc(trackerId, e.getMessage());
-            throw e;
+        } catch (Throwable t) {
+            tracker.failRpc(trackerId, t.getMessage());
+            throw t;
         }
     }
 }
