@@ -162,34 +162,28 @@ public class ConfigHelper<T> {
     /**
      * Update the current configuration. This requires a {@link #read(String)}
      * to set the proper PID.
-     *
-     * @throws IOException
      */
     public void update() {
         requireNonNull(pid, "First read the PID before you update");
-        Configuration configuration;
         try {
-            configuration = cm.getConfiguration(pid, "?");
+            final Configuration configuration = cm.getConfiguration(pid, "?");
             configuration.update(FrameworkUtil.asDictionary(properties));
         } catch (final IOException e) {
-            // ignore
+            throw ExceptionUtils.wrap(e);
         }
     }
 
     /**
      * Delete the current configuration. This requires a {@link #read(String)}
      * to set the proper PID.
-     *
-     * @throws IOException
      */
     public void delete() {
         requireNonNull(pid, "First read the PID before you delete");
-        Configuration configuration;
         try {
-            configuration = cm.getConfiguration(pid, "?");
+            final Configuration configuration = cm.getConfiguration(pid, "?");
             configuration.delete();
         } catch (final IOException e) {
-            // ignore
+            throw ExceptionUtils.wrap(e);
         }
     }
 
