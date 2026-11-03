@@ -19,9 +19,11 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+import java.io.IOException;
 import java.util.Dictionary;
 import java.util.Hashtable;
 
@@ -113,5 +115,24 @@ public class ConfigHelperTest {
         helper.delete();
 
         verify(configuration).delete();
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    public void updateWrapsIOExceptionInsteadOfSwallowing() throws Exception {
+        when(cm.getConfiguration("test.pid", "?")).thenReturn(configuration);
+        helper.read("test.pid");
+        doThrow(new IOException("disk full")).when(configuration).update(any(Dictionary.class));
+
+        assertThrows(RuntimeException.class, () -> helper.update());
+    }
+
+    @Test
+    public void deleteWrapsIOExceptionInsteadOfSwallowing() throws Exception {
+        when(cm.getConfiguration("test.pid", "?")).thenReturn(configuration);
+        helper.read("test.pid");
+        doThrow(new IOException("permission denied")).when(configuration).delete();
+
+        assertThrows(RuntimeException.class, () -> helper.delete());
     }
 }
