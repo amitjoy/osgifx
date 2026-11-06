@@ -81,14 +81,19 @@ public final class ChaosEngine {
     }
 
     private void cycle() {
+        if (!isRunning.get()) {
+            return;
+        }
         try {
             if (Duration.between(startTime, Instant.now()).toMinutes() >= config.autoStopMinutes) {
                 log("⏰", "Auto-stop timer reached (" + config.autoStopMinutes + " min)", "Engine");
-                Platform.runLater(this::stop);
+                dispatchUi(this::stop);
                 return;
             }
             revertExpiredVictims();
-            selectAndDisruptVictims();
+            if (isRunning.get()) {
+                selectAndDisruptVictims();
+            }
         } catch (final Exception e) {
             log("❌", "Chaos cycle failed: " + e.getMessage(), "Engine");
         }
@@ -107,17 +112,23 @@ public final class ChaosEngine {
     }
 
     private void selectAndDisruptVictims() {
-        if (victimLedger.size() >= config.concurrency) {
+        if (!isRunning.get() || victimLedger.size() >= config.concurrency) {
             return;
         }
         final List<TargetSelector.Victim> victims = TargetSelector.selectVictims(config, dataProvider,
                 victimLedger.keySet());
         for (final TargetSelector.Victim victim : victims) {
+            if (!isRunning.get()) {
+                break;
+            }
             disruptVictim(victim);
         }
     }
 
     private void disruptVictim(final TargetSelector.Victim victim) {
+        if (!isRunning.get()) {
+            return;
+        }
         final Instant    now      = Instant.now();
         final Instant    revertAt = now.plusSeconds(config.downtimeDuration);
         final ChaosEvent event    = new ChaosEvent(victim.id, victim.name, victim.type, now, revertAt);
@@ -159,7 +170,15 @@ public final class ChaosEngine {
 
     private void log(final String icon, final String message, final String target) {
         final ActionLog entry = new ActionLog(LocalTime.now().format(timeFormatter), icon, target, message);
-        Platform.runLater(() -> logConsumer.accept(entry));
+        dispatchUi(() -> logConsumer.accept(entry));
+    }
+
+    private static void dispatchUi(final Runnable action) {
+        try {
+            Platform.runLater(action);
+        } catch (final IllegalStateException _) {
+            action.run();
+        }
     }
 
     public boolean isRunning() {
