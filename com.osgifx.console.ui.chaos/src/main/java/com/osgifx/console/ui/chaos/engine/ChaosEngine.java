@@ -41,6 +41,7 @@ public final class ChaosEngine {
 
     private final Map<String, ChaosEvent>            victimLedger   = new ConcurrentHashMap<>();
     private final AtomicBoolean                      isRunning      = new AtomicBoolean(false);
+    private final Object                             lifecycleLock  = new Object();
     private ScheduledFuture<?>                       scheduledTask;
     private ChaosConfig                              config;
     private Supervisor                               supervisor;
@@ -55,47 +56,54 @@ public final class ChaosEngine {
                       final DataProvider dataProvider,
                       final Executor executor,
                       final Consumer<ActionLog> logConsumer) {
-        this.config       = requireNonNull(config);
-        this.supervisor   = requireNonNull(supervisor);
-        this.dataProvider = requireNonNull(dataProvider);
-        this.logConsumer  = requireNonNull(logConsumer);
-        this.startTime    = Instant.now();
+        synchronized (lifecycleLock) {
+            if (!isRunning.compareAndSet(false, true)) {
+                return;
+            }
+            this.config       = requireNonNull(config);
+            this.supervisor   = requireNonNull(supervisor);
+            this.dataProvider = requireNonNull(dataProvider);
+            this.logConsumer  = requireNonNull(logConsumer);
+            this.startTime    = Instant.now();
 
-        isRunning.set(true);
-
-        scheduledTask = executor.scheduleAtFixedRate(this::cycle, Duration.ZERO,
-                Duration.ofSeconds(config.actionInterval));
-        log("🚀", "Chaos engine unleashed", "Engine");
+            scheduledTask = executor.scheduleAtFixedRate(this::cycle, Duration.ZERO,
+                    Duration.ofSeconds(config.actionInterval));
+            log("🚀", "Chaos engine unleashed", "Engine");
+        }
     }
 
     public void stop() {
-        if (!isRunning.get()) {
+        if (!isRunning.compareAndSet(true, false)) {
             return;
         }
-        isRunning.set(false);
-        log("⛔", "Chaos engine halted", "Engine");
-        revertAllVictims();
-        if (scheduledTask != null) {
-            scheduledTask.cancel(true);
+        synchronized (lifecycleLock) {
+            if (scheduledTask != null) {
+                scheduledTask.cancel(false);
+                scheduledTask = null;
+            }
+            log("⛔", "Chaos engine halted", "Engine");
+            revertAllVictims();
         }
     }
 
     private void cycle() {
-        if (!isRunning.get()) {
-            return;
-        }
-        try {
-            if (Duration.between(startTime, Instant.now()).toMinutes() >= config.autoStopMinutes) {
-                log("⏰", "Auto-stop timer reached (" + config.autoStopMinutes + " min)", "Engine");
-                dispatchUi(this::stop);
+        synchronized (lifecycleLock) {
+            if (!isRunning.get()) {
                 return;
             }
-            revertExpiredVictims();
-            if (isRunning.get()) {
-                selectAndDisruptVictims();
+            try {
+                if (Duration.between(startTime, Instant.now()).toMinutes() >= config.autoStopMinutes) {
+                    log("⏰", "Auto-stop timer reached (" + config.autoStopMinutes + " min)", "Engine");
+                    dispatchUi(this::stop);
+                    return;
+                }
+                revertExpiredVictims();
+                if (isRunning.get()) {
+                    selectAndDisruptVictims();
+                }
+            } catch (final Exception e) {
+                log("❌", "Chaos cycle failed: " + e.getMessage(), "Engine");
             }
-        } catch (final Exception e) {
-            log("❌", "Chaos cycle failed: " + e.getMessage(), "Engine");
         }
     }
 
