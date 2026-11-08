@@ -84,6 +84,7 @@ public final class AgentPingAddon {
     @Optional
     private void agentConnected(@EventTopic(AGENT_CONNECTED_EVENT_TOPIC) final String data) {
         logger.atInfo().log("Agent connected event has been received");
+        cancelPingTask();
         if (supervisor.getType() == SOCKET_RPC) {
             future = executor.scheduleWithFixedDelay(() -> {
                 try {
@@ -112,15 +113,22 @@ public final class AgentPingAddon {
     @Optional
     private void agentDisconnected(@EventTopic(AGENT_DISCONNECTED_EVENT_TOPIC) final String data) {
         logger.atInfo().log("Agent disconnected event has been received");
-        if (future != null) {
-            future.cancel(true);
-        }
+        cancelPingTask();
         connectedAgent.publish(null);
     }
 
     @PreDestroy
     private void destroy() {
+        cancelPingTask();
         logger.atInfo().log("Agent ping addon has been destroyed");
+    }
+
+    private void cancelPingTask() {
+        final var current = future;
+        future = null;
+        if (current != null) {
+            current.cancel(true);
+        }
     }
 
 }
