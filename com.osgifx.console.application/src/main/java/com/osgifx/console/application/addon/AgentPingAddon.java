@@ -85,14 +85,18 @@ public final class AgentPingAddon {
     private void agentConnected(@EventTopic(AGENT_CONNECTED_EVENT_TOPIC) final String data) {
         logger.atInfo().log("Agent connected event has been received");
         cancelPingTask();
-        if (supervisor.getType() == SOCKET_RPC) {
+        if (supervisor != null && supervisor.getType() == SOCKET_RPC) {
             future = executor.scheduleWithFixedDelay(() -> {
                 try {
                     new Retryer()
                             .upon(Exception.class, Delay.ofMillis(PING_RETRY_DELAY_MS)
                                     .exponentialBackoff(PING_RETRY_MULTIPLIER, PING_RETRY_LIMIT))
                             .retryBlockingly(() -> {
-                                supervisor.getAgent().ping();
+                                final var agent = supervisor == null ? null : supervisor.getAgent();
+                                if (agent == null) {
+                                    throw new IllegalStateException("Agent is not available");
+                                }
+                                agent.ping();
                                 return null;
                             });
                 } catch (final Exception _) {
@@ -100,8 +104,12 @@ public final class AgentPingAddon {
                     eventBroker.post(AGENT_DISCONNECTED_EVENT_TOPIC, "");
 
                     isConnected.publish(false);
-                    isLocalAgent.publish(false);
-                    selectedSettings.publish(null);
+                    if (isLocalAgent != null) {
+                        isLocalAgent.publish(false);
+                    }
+                    if (selectedSettings != null) {
+                        selectedSettings.publish(null);
+                    }
                     connectedAgent.publish(null);
                 }
             }, INITIAL_DELAY, MAX_DELAY);
