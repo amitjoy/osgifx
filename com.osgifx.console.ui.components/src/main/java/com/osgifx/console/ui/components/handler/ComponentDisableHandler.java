@@ -61,6 +61,10 @@ public final class ComponentDisableHandler {
     @Named("is_connected")
     private boolean                        isConnected;
     @Inject
+    @Optional
+    @Named("is_snapshot_agent")
+    private boolean                        isSnapshotAgent;
+    @Inject
     private DataProvider                   dataProvider;
     @Inject
     private Provider<ImpactAnalysisDialog> impactAnalysisDialogProvider;
@@ -109,7 +113,7 @@ public final class ComponentDisableHandler {
 
     @CanExecute
     public boolean canExecute() {
-        return isConnected;
+        return isConnected && !isSnapshotAgent;
     }
 
 }
