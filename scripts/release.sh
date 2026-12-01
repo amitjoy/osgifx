@@ -47,38 +47,38 @@ fi
 
 echo "🏁 Updating Version"
 version_without_snapshot=${version%".SNAPSHOT"}
-echo $version_without_snapshot > cnf/version/app.version
+echo "$version_without_snapshot" > cnf/version/app.version
 
 echo "🏁 Updating package.json Version"
-npm version $version_without_snapshot --no-git-tag-version  --allow-same-version
+npm version "$version_without_snapshot" --no-git-tag-version --allow-same-version
 
-echo "🏁 Committing Changes"
-git add .
-git commit -m "🏁 REL v$version_without_snapshot Preparation"
+echo "🏁 Committing Release Preparation"
+git add cnf/version/app.version package.json
+git commit -s -m "🏁 REL v$version_without_snapshot Preparation"
 
 echo "🏁 Creating Tag: v$version_without_snapshot"
-git tag v$version_without_snapshot
-
-echo "🏁 Pushing Tag: v$version_without_snapshot"
-git push origin v$version_without_snapshot
+git tag "v$version_without_snapshot"
 
 baseline_version=$version_without_snapshot
 
 echo "🏁 Updating OSGi.fx Snapshot Version to $next_version"
 echo "🏁 Updating OSGi.fx Baseline Version to $baseline_version"
 
-echo $next_version.SNAPSHOT > cnf/version/app.version
-echo $baseline_version > cnf/version/baseline.version
+echo "$next_version.SNAPSHOT" > cnf/version/app.version
+echo "$baseline_version" > cnf/version/baseline.version
 
 echo "🏁 Updating package.json Version to Next Snapshot"
-# npm version doesn't support -SNAPSHOT suffixes nicely for semver sometimes, but usually valid.
-# Ideally we keep package.json in sync.
-npm version $next_version-SNAPSHOT --no-git-tag-version || echo "Warning: Could not update package.json to snapshot version"
+node -e '
+const fs = require("fs");
+const pkg = JSON.parse(fs.readFileSync("package.json", "utf8"));
+pkg.version = process.argv[1];
+fs.writeFileSync("package.json", JSON.stringify(pkg, null, "\t") + "\n");
+' "$next_version-SNAPSHOT"
 
-echo "🏁 Committing the changes to current branch"
+echo "🏁 Committing Next Development Cycle Preparation"
+git add cnf/version/app.version cnf/version/baseline.version package.json
+git commit -s -m "🏁 Next Development Cycle Preparation"
 
-git add .
-git commit -m "🏁 Next Development Cycle Preparation"
-
-echo "🏁 Pushing to remote"
-git push
+echo "🏁 Pushing branch and release tag to remote"
+git push origin HEAD
+git push origin "v$version_without_snapshot"
