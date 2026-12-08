@@ -1,3 +1,4 @@
+-include            : ${build}/ext/testing.bnd
 Bundle-SymbolicName : ${p}; singleton:=true
 Model-Fragment      : fragment.e4xmi
 -includeresource    : \
@@ -19,3 +20,4 @@ Import-Package      : \
                       org.controlsfx.glyphfont,\
                       org.controlsfx.control,\
                       *
+-testpath           : ${testing.bundles}
