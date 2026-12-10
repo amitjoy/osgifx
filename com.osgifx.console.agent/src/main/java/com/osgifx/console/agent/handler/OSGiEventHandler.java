@@ -38,13 +38,21 @@ import jakarta.inject.Inject;
 
 public final class OSGiEventHandler implements EventHandler {
 
-    private final Supervisor    supervisor;
+    private volatile Supervisor supervisor;
     private final BundleContext context;
     private final FluentLogger  logger = LoggerFactory.getFluentLogger(getClass());
 
     @Inject
+    public OSGiEventHandler(final BundleContext context) {
+        this.context = context;
+    }
+
     public OSGiEventHandler(final BundleContext context, final Supervisor supervisor) {
         this.context    = context;
+        this.supervisor = supervisor;
+    }
+
+    public void setSupervisor(final Supervisor supervisor) {
         this.supervisor = supervisor;
     }
 
@@ -56,6 +64,10 @@ public final class OSGiEventHandler implements EventHandler {
 
     @Override
     public void handleEvent(final Event event) {
+        final Supervisor currentSupervisor = supervisor;
+        if (currentSupervisor == null) {
+            return;
+        }
         final boolean isLoggingEnabled = Boolean.getBoolean(PROPERTY_ENABLE_EVENTING);
         if (!isLoggingEnabled) {
             return;
@@ -66,7 +78,7 @@ public final class OSGiEventHandler implements EventHandler {
         dto.properties = initProperties(event);
         dto.topic      = event.getTopic();
 
-        supervisor.onOSGiEvent(dto);
+        currentSupervisor.onOSGiEvent(dto);
     }
 
     private Map<String, String> initProperties(final Event event) {

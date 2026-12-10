@@ -1441,7 +1441,9 @@ public final class AgentServer implements Agent, Closeable {
     private ServiceRegistration<?> initOSGiEventing() {
         final boolean isEventAdminAvailable = di.getInstance(PackageWirings.class).isEventAdminWired();
         if (isEventAdminAvailable) {
-            return di.getInstance(OSGiEventHandler.class).register();
+            final OSGiEventHandler eventHandler = di.getInstance(OSGiEventHandler.class);
+            eventHandler.setSupervisor(remote);
+            return eventHandler.register();
         }
         logger.atWarn().msg(packageNotWired(EVENT_ADMIN)).log();
         return null;

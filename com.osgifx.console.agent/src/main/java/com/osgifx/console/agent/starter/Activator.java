@@ -331,14 +331,15 @@ public final class Activator implements BundleActivator {
                                                                      }
                                                                  };
 
-                    agentServer.setEndpoint(socketRPC);
                     try {
+                        agentServer.setEndpoint(socketRPC);
                         socketRPC.run();
                     } finally {
                         executor.shutdownNow();
                         if (agents.remove(agentServer)) {
                             IO.close(agentServer);
                         }
+                        IO.close(socket);
                     }
                 } catch (final SocketException e) {
                     if (!Thread.currentThread().isInterrupted()) {
