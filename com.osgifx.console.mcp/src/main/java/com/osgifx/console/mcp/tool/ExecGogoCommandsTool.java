@@ -18,8 +18,10 @@ package com.osgifx.console.mcp.tool;
 import static org.osgi.service.component.annotations.ReferenceCardinality.OPTIONAL;
 import static org.osgi.service.component.annotations.ReferencePolicyOption.GREEDY;
 
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
+import java.util.regex.Pattern;
 
 import org.eclipse.fx.core.log.FluentLogger;
 import org.eclipse.fx.core.log.LoggerFactory;
@@ -36,9 +38,12 @@ import com.osgifx.console.supervisor.Supervisor;
 @McpToolDef(name = "run_gogo_command", description = "Executes a raw Gogo shell command. STRICTLY RESERVED for advanced diagnostics or when no specific tool exists. State-changing commands are blocked.")
 public class ExecGogoCommandsTool implements McpTool {
 
-    // Blacklist dangerous commands to prevent accidental suicide
-    private static final Set<String> BLOCKED_COMMANDS = Set.of("shutdown", "stop 0", "update 0", "rm ", "bundle:update",
-            "framework:stop");
+    private static final Pattern COMMAND_SPLIT_PATTERN = Pattern.compile("[;|\\r\\n{}]+");
+
+    // Mutating Gogo command functions blocked so callers use dedicated auditable MCP tools
+    private static final Set<String> BLOCKED_FUNCTIONS = Set.of("shutdown", "halt", "exit", "reboot", "start", "stop",
+            "install", "uninstall", "update", "refresh", "resolve", "enable", "disable", "delete", "create", "put",
+            "rm", "mv", "cp", "mkdir", "rmdir", "startsocket", "stopsocket", "startmqtt", "stopmqtt", "exec", "sh");
 
     @Reference(cardinality = OPTIONAL, policyOption = GREEDY)
     private volatile Supervisor supervisor;
@@ -60,18 +65,28 @@ public class ExecGogoCommandsTool implements McpTool {
 
     @Override
     public Object execute(final Map<String, Object> args) throws Exception {
-        final var command = (String) args.get("command");
+        final var command = args == null ? null : (String) args.get("command");
+        if (command == null || command.isBlank()) {
+            return "Error: Command cannot be null or blank";
+        }
 
-        logger.atInfo().log("Executing Gogo command: %s", command);
+        if (logger != null) {
+            logger.atInfo().log("Executing Gogo command: %s", command);
+        }
 
-        final var agent = supervisor.getAgent();
+        final var currentSupervisor = supervisor;
+        final var agent             = currentSupervisor == null ? null : currentSupervisor.getAgent();
         if (agent == null) {
-            logger.atWarning().log("Agent is not connected");
+            if (logger != null) {
+                logger.atWarning().log("Agent is not connected");
+            }
             return "Error: Agent is not connected";
         }
 
         if (isDangerous(command)) {
-            logger.atWarning().log("Blocked dangerous command: %s", command);
+            if (logger != null) {
+                logger.atWarning().log("Blocked dangerous command: %s", command);
+            }
             return "Error: Command blocked by safety policy. " + "State-changing operations are restricted.";
         }
 
@@ -79,16 +94,43 @@ public class ExecGogoCommandsTool implements McpTool {
             final var result = agent.execGogoCommand(command);
             return result == null || result.isBlank() ? "Command executed (no output)." : result;
         } catch (final Exception e) {
-            logger.atError().withException(e).log("Error executing Gogo command");
+            if (logger != null) {
+                logger.atError().withException(e).log("Error executing Gogo command");
+            }
             return "Error occurred: " + e.getMessage();
         }
     }
 
-    private boolean isDangerous(final String cmd) {
-        if (cmd == null) {
+    boolean isDangerous(final String cmd) {
+        if (cmd == null || cmd.isBlank()) {
             return true;
         }
-        final String lower = cmd.toLowerCase();
-        return BLOCKED_COMMANDS.stream().anyMatch(lower::contains);
+        final String[] segments = COMMAND_SPLIT_PATTERN.split(cmd);
+        boolean        hasToken = false;
+        for (final String segment : segments) {
+            final String trimmed = segment.trim();
+            if (trimmed.isEmpty()) {
+                continue;
+            }
+            hasToken = true;
+            final int    wsIndex  = findFirstWhitespace(trimmed);
+            final String rawVerb  = (wsIndex >= 0 ? trimmed.substring(0, wsIndex) : trimmed)
+                    .toLowerCase(Locale.ROOT);
+            final int    colonIdx = rawVerb.lastIndexOf(':');
+            final String bareVerb = colonIdx >= 0 ? rawVerb.substring(colonIdx + 1) : rawVerb;
+            if (BLOCKED_FUNCTIONS.contains(bareVerb)) {
+                return true;
+            }
+        }
+        return !hasToken;
+    }
+
+    private static int findFirstWhitespace(final String s) {
+        for (int i = 0; i < s.length(); i++) {
+            if (Character.isWhitespace(s.charAt(i))) {
+                return i;
+            }
+        }
+        return -1;
     }
 }

@@ -56,6 +56,7 @@ import org.osgi.service.event.EventAdmin;
 
 import com.google.mu.util.stream.BiCollectors;
 import com.google.mu.util.stream.BiStream;
+import com.osgifx.console.agent.Agent;
 import com.osgifx.console.agent.dto.RuntimeDTO;
 import com.osgifx.console.agent.dto.XBundleDTO;
 import com.osgifx.console.agent.dto.XBundleLoggerContextDTO;
@@ -229,11 +230,19 @@ public final class RuntimeDataProvider implements DataProvider {
         return (ObservableList<XBundleLoggerContextDTO>) supply(LOGGER_CONTEXTS_ID);
     }
 
+    private Agent connectedAgent() {
+        final var currentSupervisor = supervisor;
+        final var agent             = currentSupervisor == null ? null : currentSupervisor.getAgent();
+        if (agent == null && logger != null) {
+            logger.atWarning().log("Agent not connected");
+        }
+        return agent;
+    }
+
     @Override
     public CompletableFuture<XMemoryInfoDTO> memory() {
-        final var agent = supervisor.getAgent();
+        final var agent = connectedAgent();
         if (agent == null) {
-            logger.atWarning().log("Agent not connected");
             return null;
         }
         return executor.supplyAsync(agent::getMemoryInfo);
@@ -241,9 +250,8 @@ public final class RuntimeDataProvider implements DataProvider {
 
     @Override
     public CompletableFuture<XDmtNodeDTO> readDmtNode(final String rootURI) {
-        final var agent = supervisor.getAgent();
+        final var agent = connectedAgent();
         if (agent == null) {
-            logger.atWarning().log("Agent not connected");
             return null;
         }
         return executor.supplyAsync(() -> agent.readDmtNode(rootURI));
@@ -251,9 +259,8 @@ public final class RuntimeDataProvider implements DataProvider {
 
     @Override
     public CompletableFuture<RuntimeDTO> readRuntimeDTO() {
-        final var agent = supervisor.getAgent();
+        final var agent = connectedAgent();
         if (agent == null) {
-            logger.atWarning().log("Agent not connected");
             return null;
         }
         return executor.supplyAsync(agent::getRuntimeDTO);
@@ -261,9 +268,8 @@ public final class RuntimeDataProvider implements DataProvider {
 
     @Override
     public CompletableFuture<XHeapUsageDTO> heapUsage() {
-        final var agent = supervisor.getAgent();
+        final var agent = connectedAgent();
         if (agent == null) {
-            logger.atWarning().log("Agent not connected");
             return null;
         }
         return executor.supplyAsync(agent::getHeapUsage);

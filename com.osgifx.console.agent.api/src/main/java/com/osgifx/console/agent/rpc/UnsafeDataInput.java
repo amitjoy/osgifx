@@ -35,36 +35,57 @@ public class UnsafeDataInput implements Closeable {
     private final int    limit;
 
     public UnsafeDataInput(byte[] buffer) {
+        if (buffer == null) {
+            throw new NullPointerException("buffer cannot be null");
+        }
         this.buffer   = buffer;
         this.position = 0;
         this.limit    = buffer.length;
     }
 
     public UnsafeDataInput(byte[] buffer, int offset, int length) {
+        if (buffer == null) {
+            throw new NullPointerException("buffer cannot be null");
+        }
+        if (offset < 0 || length < 0 || offset > buffer.length - length) {
+            throw new IndexOutOfBoundsException(
+                    "Invalid buffer range: offset=" + offset + ", length=" + length + ", capacity=" + buffer.length);
+        }
         this.buffer   = buffer;
         this.position = offset;
         this.limit    = offset + length;
     }
 
+    private void ensureRemaining(int required) {
+        if (required < 0 || required > limit - position) {
+            throw new IndexOutOfBoundsException(
+                    "Unexpected end of input: required=" + required + ", remaining=" + (limit - position));
+        }
+    }
+
     public byte readByte() {
+        ensureRemaining(1);
         byte v = UnsafeMemory.getByte(buffer, ARRAY_BASE_OFFSET + position);
         position += 1;
         return v;
     }
 
     public short readShort() {
+        ensureRemaining(2);
         short v = UnsafeMemory.getShort(buffer, ARRAY_BASE_OFFSET + position);
         position += 2;
         return IS_BIG_ENDIAN ? Short.reverseBytes(v) : v;
     }
 
     public int readInt() {
+        ensureRemaining(4);
         int v = UnsafeMemory.getInt(buffer, ARRAY_BASE_OFFSET + position);
         position += 4;
         return IS_BIG_ENDIAN ? Integer.reverseBytes(v) : v;
     }
 
     public long readLong() {
+        ensureRemaining(8);
         long v = UnsafeMemory.getLong(buffer, ARRAY_BASE_OFFSET + position);
         position += 8;
         return IS_BIG_ENDIAN ? Long.reverseBytes(v) : v;
@@ -87,9 +108,13 @@ public class UnsafeDataInput implements Closeable {
         if (len == -1) {
             return null;
         }
+        if (len < -1) {
+            throw new IllegalArgumentException("Negative byte array length: " + len);
+        }
         if (len == 0) {
             return new byte[0];
         }
+        ensureRemaining(len);
         byte[] v = new byte[len];
         UnsafeMemory.copyMemory(buffer, ARRAY_BASE_OFFSET + position, v, ARRAY_BASE_OFFSET, len);
         position += len;
@@ -101,9 +126,13 @@ public class UnsafeDataInput implements Closeable {
         if (len == -1) {
             return null;
         }
+        if (len < -1) {
+            throw new IllegalArgumentException("Negative string length: " + len);
+        }
         if (len == 0) {
             return "";
         }
+        ensureRemaining(len);
 
         // Optimistically check for pure ASCII
         boolean isAscii = true;
@@ -133,10 +162,14 @@ public class UnsafeDataInput implements Closeable {
     }
 
     public void readFully(byte[] b, int off, int len) throws IOException {
-        if (len < 0) {
-            throw new IndexOutOfBoundsException();
+        if (b == null) {
+            throw new NullPointerException("destination array cannot be null");
         }
-        if (position + len > limit) {
+        if (off < 0 || len < 0 || off > b.length - len) {
+            throw new IndexOutOfBoundsException(
+                    "Invalid destination slice: off=" + off + ", len=" + len + ", capacity=" + b.length);
+        }
+        if (len > limit - position) {
             throw new IOException("Not enough data to read");
         }
         UnsafeMemory.copyMemory(buffer, ARRAY_BASE_OFFSET + position, b, ARRAY_BASE_OFFSET + off, len);

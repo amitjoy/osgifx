@@ -1,2 +1,2 @@
-com.osgifx:com.osgifx.console.agent.api:${baseline.version}
-com.osgifx:com.osgifx.console.agent:${baseline.version}
+com.osgifx:com.osgifx.console.agent.api:${trim;${baseline.version}}
+com.osgifx:com.osgifx.console.agent:${trim;${baseline.version}}

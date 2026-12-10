@@ -24,6 +24,7 @@ import java.util.List;
 import java.util.Timer;
 import java.util.TimerTask;
 import java.util.concurrent.locks.ReentrantLock;
+import java.util.regex.Pattern;
 
 import com.osgifx.console.agent.provider.AgentServer;
 
@@ -34,13 +35,15 @@ import com.osgifx.console.agent.provider.AgentServer;
  */
 public final class RedirectOutput extends PrintStream {
 
-    private static Timer                      timer      = new Timer();
+    private static final Pattern              PROMPT_PATTERN = Pattern.compile("^>.*$");
+    private static Timer                      timer;
+    private static final Object               TIMER_LOCK = new Object();
     private final List<AgentServer>           agents;
     private final PrintStream                 out;
-    private StringBuilder                     sb         = new StringBuilder();
-    private final boolean                     err;
-    private static final ThreadLocal<Boolean> onStack    = new ThreadLocal<>();
-    private TimerTask                         active;
+    private StringBuilder                       sb         = new StringBuilder();
+    private final boolean                       err;
+    private static final ThreadLocal<boolean[]> ON_STACK   = ThreadLocal.withInitial(() -> new boolean[1]);
+    private TimerTask                           active;
     private String                            lastOutput = "";
     private final ReentrantLock               lock       = new ReentrantLock();
 
@@ -85,17 +88,38 @@ public final class RedirectOutput extends PrintStream {
             throw new IndexOutOfBoundsException();
         }
         out.write(b, off, len);
-        if (onStack.get() == null) {
-            onStack.set(true);
+        final boolean[] inWrite = ON_STACK.get();
+        if (!inWrite[0]) {
+            inWrite[0] = true;
             try {
                 sb.append(new String(b, off, len, UTF_8)); // explicit UTF-8 encoding
                 flushConditional();
             } catch (final Exception e) {
+                // ignore stream buffering failure to avoid recursive logging
             } finally {
-                onStack.remove();
+                inWrite[0] = false;
             }
         } else {
-            out.println("[recursive output] " + new String(b, off, len));
+            out.println("[recursive output] " + new String(b, off, len, UTF_8));
+        }
+    }
+
+    private static Timer getOrCreateTimer() {
+        synchronized (TIMER_LOCK) {
+            if (timer == null) {
+                timer = new Timer("osgifx-redirect-output", true);
+            }
+            return timer;
+        }
+    }
+
+    public static void shutdownTimer() {
+        synchronized (TIMER_LOCK) {
+            if (timer != null) {
+                timer.cancel();
+                timer.purge();
+                timer = null;
+            }
         }
     }
 
@@ -117,7 +141,7 @@ public final class RedirectOutput extends PrintStream {
                     flush();
                 }
             };
-            timer.schedule(active, 300);
+            getOrCreateTimer().schedule(active, 300);
         } finally {
             lock.unlock();
         }
@@ -162,6 +186,16 @@ public final class RedirectOutput extends PrintStream {
 
     @Override
     public void close() {
+        lock.lock();
+        try {
+            if (active != null) {
+                active.cancel();
+                active = null;
+            }
+        } finally {
+            lock.unlock();
+        }
+        flush();
         super.close();
     }
 
@@ -175,7 +209,7 @@ public final class RedirectOutput extends PrintStream {
 
     private void setLastOutput(String out) {
         if (out != null && !out.isEmpty()) {
-            out = out.replaceAll("^>.*$", "");
+            out = PROMPT_PATTERN.matcher(out).replaceAll("");
             if (!out.isEmpty() && !out.startsWith("true")) {
                 lastOutput = out;
             }

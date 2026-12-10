@@ -78,9 +78,8 @@ public final class NullTableViewSelectionModel<S> extends TableView.TableViewSel
         return FXCollections.emptyObservableList();
     }
 
-    @SuppressWarnings("unchecked")
     @Override
-    public ObservableList getSelectedItems() {
+    public ObservableList<S> getSelectedItems() {
         return FXCollections.emptyObservableList();
     }
 

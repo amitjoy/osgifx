@@ -1,3 +1,4 @@
+-include            : ${build}/ext/testing.bnd
 Bundle-SymbolicName : ${p}; singleton:=true
 Model-Fragment      : fragment.e4xmi
 -includeresource    : \
@@ -9,3 +10,4 @@ Model-Fragment      : fragment.e4xmi
 -buildpath          : \
                       ${bundles.required}
 -privatepackage     : com.osgifx.console.ui.chaos.*
+-testpath           : ${testing.bundles}

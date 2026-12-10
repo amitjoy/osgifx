@@ -18,14 +18,14 @@
 **OSGi.fx** is the ultimate remote management tool for your OSGi frameworks. Unlike legacy consoles, it offers a **modern, responsive JavaFX interface** that gives you:
 *   **🚀 Deep Insights:** Visualize bundles, services, users, components, and conditions instantly.
 *   **⚡ Real-time Monitoring:** Track threads, heap usage, and logs live.
-*   **�️ Visual Dependencies:** Explore complex relationships with interactive graphs.
+*   **🕸️ Visual Dependencies:** Explore complex relationships with interactive graphs.
 *   **✨ Ease of Use:** Drag-and-drop installs, smart auto-complete, and valid configuration editing.
 *   **🤖 AI Ready:** Built-in Model Context Protocol (MCP) server for seamless AI agent integration.
 *   **🧠 AI Command Builder:** Generate Gogo shell commands from natural language — instant Smart Match or optional remote LLM integration.
 
 ------------------------------------------------------------------------------------------------------------
 
-### �📸 Gallery
+### 📸 Gallery
 <div align="center">
   <img src="screenshots/1.png" width="45%" />
   <img src="screenshots/2.png" width="45%" />
@@ -58,7 +58,7 @@
 The latest released version is **3.1.0**.
 
 #### 📥 Download & Install
-Visit the [Project Website](http://osgifx.com) to download and install the latest version for your platform.
+Visit the [Project Website](https://osgifx.com) to download and install the latest version for your platform.
 
 For detailed instructions, please refer to the **User Guide** on the website or check our local [User Guide](GUIDE.md).
 
@@ -106,7 +106,7 @@ For detailed setup instructions, see the [User Guide](GUIDE.md).
 | **📢 Event Emitter** <br> _Dispatch synchronous or asynchronous events_ | 2.4.4 | ✅ | 🚀 |
 | **👂 Event Listener** <br> _Subscribe to OSGi events in real-time_ | 2.4.4 | ✅ | 🚀 |
 | **📝 Log Stream** <br> _Live streaming of OSGi logs_ | 2.4.4 | ✅ | 🚀 |
-| **logger R7 Logger Config** <br> _Manage OSGi R7 logger levels and configurations_ | 2.4.4 | ✅ | 🚀 |
+| **🪵 R7 Logger Config** <br> _Manage OSGi R7 logger levels and configurations_ | 2.4.4 | ✅ | 🚀 |
 | **🐚 Gogo Shell** <br> _Execute Gogo commands remotely_ | 2.4.4 | ✅ | 🚀 |
 | **💻 CLI Executor** <br> _Run system CLI commands directly_ | 2.4.4 | ✅ | 🚀 |
 | **✨ Smart Auto-Complete** <br> _Intelligent suggestion for remote Gogo commands_ | 2.4.4 | ✅ | 🚀 |

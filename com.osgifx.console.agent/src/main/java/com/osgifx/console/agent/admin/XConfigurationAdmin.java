@@ -306,8 +306,12 @@ public final class XConfigurationAdmin extends AbstractSnapshotAdmin<XConfigurat
         if (config == null) {
             return new HashMap<>();
         }
-        final Map<String, ConfigValue> props = new HashMap<>();
-        for (final Entry<String, Object> entry : AgentHelper.valueOf(config.getProperties()).entrySet()) {
+        final Map<String, Object> rawProps = AgentHelper.valueOf(config.getProperties());
+        if (rawProps == null || rawProps.isEmpty()) {
+            return new HashMap<>();
+        }
+        final Map<String, ConfigValue> props = new HashMap<>((int) (rawProps.size() / 0.75f) + 1);
+        for (final Entry<String, Object> entry : rawProps.entrySet()) {
             final String      key         = entry.getKey();
             final Object      value       = entry.getValue();
             final ConfigValue configValue = ConfigValue.create(key, value, XAttributeDefType.getType(value));

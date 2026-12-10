@@ -16,6 +16,7 @@
 package com.osgifx.console.api;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.Mockito.doThrow;
@@ -23,6 +24,7 @@ import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+import java.io.IOException;
 import java.lang.reflect.Proxy;
 
 import org.junit.jupiter.api.BeforeEach;
@@ -37,6 +39,7 @@ public class RpcTrackingProxyTest {
     interface TestTarget {
         String execute(String input);
         void failMethod();
+        void failChecked() throws IOException;
     }
 
     @Mock
@@ -82,9 +85,36 @@ public class RpcTrackingProxyTest {
         RuntimeException exception = new RuntimeException("Test Error");
         doThrow(exception).when(target).failMethod();
 
-        assertThrows(RuntimeException.class, () -> proxy.failMethod());
+        RuntimeException thrown = assertThrows(RuntimeException.class, () -> proxy.failMethod());
 
+        assertSame(exception, thrown);
         verify(tracker).failRpc("task-2", "Test Error");
+    }
+
+    @Test
+    public void checkedExceptionIsUnwrappedDirectly() throws Exception {
+        when(tracker.startRpc("failChecked", "failChecked")).thenReturn("task-3");
+
+        IOException ioError = new IOException("Socket closed");
+        doThrow(ioError).when(target).failChecked();
+
+        IOException thrown = assertThrows(IOException.class, () -> proxy.failChecked());
+
+        assertSame(ioError, thrown);
+        verify(tracker).failRpc("task-3", "Socket closed");
+    }
+
+    @Test
+    public void errorMarksTrackerFailedInsteadOfLeakingActiveEntry() {
+        when(tracker.startRpc("failMethod", "failMethod")).thenReturn("task-4");
+
+        AssertionError err = new AssertionError("Fatal error");
+        doThrow(err).when(target).failMethod();
+
+        AssertionError thrown = assertThrows(AssertionError.class, () -> proxy.failMethod());
+
+        assertSame(err, thrown);
+        verify(tracker).failRpc("task-4", "Fatal error");
     }
 
     @Test

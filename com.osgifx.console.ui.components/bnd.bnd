@@ -1,3 +1,4 @@
+-include            : ${build}/ext/testing.bnd
 Bundle-SymbolicName : ${p}; singleton:=true
 Model-Fragment      : fragment.e4xmi
 -includeresource    : \
@@ -15,3 +16,4 @@ Import-Package      : \
                       *
 -privatepackage     : \
                       com.osgifx.console.ui.components.*
+-testpath           : ${testing.bundles}

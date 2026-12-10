@@ -41,6 +41,7 @@ public final class ChaosEngine {
 
     private final Map<String, ChaosEvent>            victimLedger   = new ConcurrentHashMap<>();
     private final AtomicBoolean                      isRunning      = new AtomicBoolean(false);
+    private final Object                             lifecycleLock  = new Object();
     private ScheduledFuture<?>                       scheduledTask;
     private ChaosConfig                              config;
     private Supervisor                               supervisor;
@@ -55,42 +56,54 @@ public final class ChaosEngine {
                       final DataProvider dataProvider,
                       final Executor executor,
                       final Consumer<ActionLog> logConsumer) {
-        this.config       = requireNonNull(config);
-        this.supervisor   = requireNonNull(supervisor);
-        this.dataProvider = requireNonNull(dataProvider);
-        this.logConsumer  = requireNonNull(logConsumer);
-        this.startTime    = Instant.now();
+        synchronized (lifecycleLock) {
+            if (!isRunning.compareAndSet(false, true)) {
+                return;
+            }
+            this.config       = requireNonNull(config);
+            this.supervisor   = requireNonNull(supervisor);
+            this.dataProvider = requireNonNull(dataProvider);
+            this.logConsumer  = requireNonNull(logConsumer);
+            this.startTime    = Instant.now();
 
-        isRunning.set(true);
-
-        scheduledTask = executor.scheduleAtFixedRate(this::cycle, Duration.ZERO,
-                Duration.ofSeconds(config.actionInterval));
-        log("🚀", "Chaos engine unleashed", "Engine");
+            scheduledTask = executor.scheduleAtFixedRate(this::cycle, Duration.ZERO,
+                    Duration.ofSeconds(config.actionInterval));
+            log("🚀", "Chaos engine unleashed", "Engine");
+        }
     }
 
     public void stop() {
-        if (!isRunning.get()) {
+        if (!isRunning.compareAndSet(true, false)) {
             return;
         }
-        isRunning.set(false);
-        log("⛔", "Chaos engine halted", "Engine");
-        revertAllVictims();
-        if (scheduledTask != null) {
-            scheduledTask.cancel(true);
+        synchronized (lifecycleLock) {
+            if (scheduledTask != null) {
+                scheduledTask.cancel(false);
+                scheduledTask = null;
+            }
+            log("⛔", "Chaos engine halted", "Engine");
+            revertAllVictims();
         }
     }
 
     private void cycle() {
-        try {
-            if (Duration.between(startTime, Instant.now()).toMinutes() >= config.autoStopMinutes) {
-                log("⏰", "Auto-stop timer reached (" + config.autoStopMinutes + " min)", "Engine");
-                Platform.runLater(this::stop);
+        synchronized (lifecycleLock) {
+            if (!isRunning.get()) {
                 return;
             }
-            revertExpiredVictims();
-            selectAndDisruptVictims();
-        } catch (final Exception e) {
-            log("❌", "Chaos cycle failed: " + e.getMessage(), "Engine");
+            try {
+                if (Duration.between(startTime, Instant.now()).toMinutes() >= config.autoStopMinutes) {
+                    log("⏰", "Auto-stop timer reached (" + config.autoStopMinutes + " min)", "Engine");
+                    dispatchUi(this::stop);
+                    return;
+                }
+                revertExpiredVictims();
+                if (isRunning.get()) {
+                    selectAndDisruptVictims();
+                }
+            } catch (final Exception e) {
+                log("❌", "Chaos cycle failed: " + e.getMessage(), "Engine");
+            }
         }
     }
 
@@ -107,17 +120,23 @@ public final class ChaosEngine {
     }
 
     private void selectAndDisruptVictims() {
-        if (victimLedger.size() >= config.concurrency) {
+        if (!isRunning.get() || victimLedger.size() >= config.concurrency) {
             return;
         }
         final List<TargetSelector.Victim> victims = TargetSelector.selectVictims(config, dataProvider,
                 victimLedger.keySet());
         for (final TargetSelector.Victim victim : victims) {
+            if (!isRunning.get()) {
+                break;
+            }
             disruptVictim(victim);
         }
     }
 
     private void disruptVictim(final TargetSelector.Victim victim) {
+        if (!isRunning.get()) {
+            return;
+        }
         final Instant    now      = Instant.now();
         final Instant    revertAt = now.plusSeconds(config.downtimeDuration);
         final ChaosEvent event    = new ChaosEvent(victim.id, victim.name, victim.type, now, revertAt);
@@ -159,7 +178,15 @@ public final class ChaosEngine {
 
     private void log(final String icon, final String message, final String target) {
         final ActionLog entry = new ActionLog(LocalTime.now().format(timeFormatter), icon, target, message);
-        Platform.runLater(() -> logConsumer.accept(entry));
+        dispatchUi(() -> logConsumer.accept(entry));
+    }
+
+    private static void dispatchUi(final Runnable action) {
+        try {
+            Platform.runLater(action);
+        } catch (final IllegalStateException _) {
+            action.run();
+        }
     }
 
     public boolean isRunning() {

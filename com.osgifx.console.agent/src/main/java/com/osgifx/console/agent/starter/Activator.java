@@ -55,6 +55,7 @@ import com.osgifx.console.agent.helper.ThreadFactoryBuilder;
 import com.osgifx.console.agent.provider.AgentServer;
 import com.osgifx.console.agent.provider.ClassloaderLeakDetector;
 import com.osgifx.console.agent.provider.PackageWirings;
+import com.osgifx.console.agent.redirector.RedirectOutput;
 import com.osgifx.console.agent.rpc.RemoteRPC;
 import com.osgifx.console.agent.rpc.mqtt.MqttRPC;
 import com.osgifx.console.agent.rpc.socket.SocketRPC;
@@ -176,7 +177,7 @@ public final class Activator implements BundleActivator {
             try {
                 IO.close(a);
             } catch (Exception e) {
-                // ignore
+                logger.atDebug().msg("[OSGi.fx] Error closing socket agent server").throwable(e).log();
             }
         });
         agents.removeIf(a -> a.getRpcType() == SOCKET_RPC);
@@ -228,10 +229,6 @@ public final class Activator implements BundleActivator {
         mqttRpc      = new MqttRPC<>(bundleContext, Supervisor.class, mqttAgentServer, pubTopic, subTopic,
                                      mqttExecutor);
 
-        module.bindInstance(AgentServer.class, mqttAgentServer);
-        module.bindInstance(RemoteRPC.class, mqttRpc);
-        module.bindInstance(Supervisor.class, mqttRpc.getRemote());
-
         mqttRpc.open();
         mqttAgentServer.setEndpoint(mqttRpc);
 
@@ -262,7 +259,7 @@ public final class Activator implements BundleActivator {
             try {
                 IO.close(a);
             } catch (Exception e) {
-                // ignore
+                logger.atDebug().msg("[OSGi.fx] Error closing MQTT agent server").throwable(e).log();
             }
         });
         agents.removeIf(a -> a.getRpcType() == MQTT_RPC);
@@ -322,26 +319,27 @@ public final class Activator implements BundleActivator {
                     agents.add(agentServer);
 
                     final ExecutorService              executor  = newFixedThreadPool();
-                    final SocketRPC<Agent, Supervisor> socketRPC = new SocketRPC<Agent, Supervisor>(Supervisor.class,
+                    final SocketRPC<Agent, Supervisor> socketRPC = new SocketRPC<Agent, Supervisor>(bundleContext,
+                                                                                                    Supervisor.class,
                                                                                                     agentServer, socket,
                                                                                                     executor) {
                                                                      @Override
                                                                      public void close() throws IOException {
                                                                          agents.remove(agentServer);
+                                                                         executor.shutdownNow();
                                                                          super.close();
                                                                      }
                                                                  };
-                    module.bindInstance(AgentServer.class, agentServer);
-                    module.bindInstance(RemoteRPC.class, socketRPC);
-                    module.bindInstance(Supervisor.class, socketRPC.getRemote());
 
-                    agentServer.setEndpoint(socketRPC);
                     try {
+                        agentServer.setEndpoint(socketRPC);
                         socketRPC.run();
                     } finally {
+                        executor.shutdownNow();
                         if (agents.remove(agentServer)) {
                             IO.close(agentServer);
                         }
+                        IO.close(socket);
                     }
                 } catch (final SocketException e) {
                     if (!Thread.currentThread().isInterrupted()) {
@@ -366,6 +364,7 @@ public final class Activator implements BundleActivator {
         stopSocketAgent();
         stopMqttAgent();
         agents.forEach(IO::close);
+        RedirectOutput.shutdownTimer();
         module.di().getInstance(ClassloaderLeakDetector.class).stop();
         module.stop();
     }

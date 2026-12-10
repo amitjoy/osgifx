@@ -399,9 +399,11 @@ The buffer doesn't store Strings directly to avoid heap fragmentation. Instead:
 ```java
 // Retrieve logs from the last 5 minutes
 long fiveMinsAgo = System.currentTimeMillis() - 300_000;
+byte[] logSnapshot = logBuffer.snapshot(fiveMinsAgo, Long.MAX_VALUE);
+// Result is a packed binary blob, ready for LZ4 compression and transmission
 ```
 
-#### 5. Advanced Path Resolution & Variable Substitution
+### Advanced Path Resolution & Variable Substitution
 The agent provides a powerful variable substitution engine for all filesystem-related RPC calls (Heap Dumps, Snapshots, Data-File retrieval). Paths can contain placeholders that are resolved against System Properties, Framework Properties, or Environment Variables.
 
 **Supported Placeholders:**
@@ -410,16 +412,6 @@ The agent provides a powerful variable substitution engine for all filesystem-re
 - `{timestamp}`: Resolves to the current time in `yyyy-MM-dd-HH-mm-ss` format.
 
 *Example Path:* `/tmp/osgifx/{framework.name}/heap-{timestamp}.hprof.gz`
-
-#### 6. Internal "Micro-DI" Engine (`com.osgifx.console.agent.di`)
-To maintain a small footprint (< 200KB) and zero external dependencies, the agent uses a custom, high-performance Dependency Injection engine.
-
-- **Jakarta Inject Support**: Native support for `@Inject`, `@Singleton`, and `Provider<T>`.
-- **Zero-Annotation Wiring**: Interfaces can be bound to implementations manually via `DI.bindInterface()`.
-- **Fast Startup**: No classpath scanning or heavy reflection. All bindings are resolved lazily upon first request.
-- **Provider Pattern**: Supports lazy-loaded services that are only instantiated when an RPC call actually requires them.
-byte[] logSnapshot = logBuffer.snapshot(fiveMinsAgo, Long.MAX_VALUE);
-// Result is a packed binary blob, ready for LZ4 compression and transmission
 
 ### Remote Eventing
 When enabled (`osgi.fx.enable.eventing=true`), the agent subscribes to all OSGi `EventAdmin` topics and streams them in real-time to the Supervisor. Events are debounced and batched to prevent flooding over slow MQTT or Socket links.
@@ -597,25 +589,7 @@ For environments with strict network limits (e.g., narrow-band IoT), the agent s
     - `createThreadDumpLocally(path)` 
    The resulting file can then be retrieved later or via a `LargePayloadHandler`.
 
-### 📡 MQTT RPC & OSGi Messaging
-The agent supports a fully decoupled MQTT 5 transport, which is essential for managing devices behind restrictive firewalls or NATs.
-
-- **OSGi Messaging Integration**: By default, it leverages the [osgi-messaging](https://github.com/amitjoy/osgi-messaging) library (specifically `in.bytehue.messaging.mqtt5.provider`). This provides a standardized, industrial-strength way to handle asynchronous RPC over MQTT.
-- **Payload Compression**: Just like the socket transport, MQTT payloads are LZ4 compressed and binary-encoded to stay within typical MQTT broker message limits (e.g., 256KB).
-- **Topic-Based Routing**: Communication is Multiplexed over a pair of `pubtopic` and `subtopic`, allowing a single broker to manage thousands of agents.
-
 ---
-
-- `com.osgifx.console.agent`: The core implementation bundle.
-    - **`admin`**: Domain-specific managers for OSGi services (Components, Config, Events, Metatype, etc.).
-    - **`di`**: A high-performance, Jakarta-compliant Micro-DI engine.
-    - **`redirector`**: The I/O hijacking engine supporting multi-mode terminal proxies.
-    - **`rpc`**: The heart of the agent. Contains the `BinaryCodec`, LZ4 compression logic, and transport-agnostic framing.
-    - **`starter`**: Contains the zero-dependency `Activator` and Gogo command bridge.
-- `com.osgifx.console.agent.api`: The architectural contract.
-    - **`Agent` / `AgentSnapshot`**: The primary management interfaces.
-    - **`dto`**: A comprehensive suite of "Anemic" DTOs designed for minimal serialization footprints.
-    - **`spi`**: Extension points for custom diagnostic logic and large payload offloading.
 
 ## 🕹️ Runtime Calibration (Gogo Shell)
 

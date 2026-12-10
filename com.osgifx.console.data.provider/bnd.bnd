@@ -1,4 +1,6 @@
+-include            : ${build}/ext/testing.bnd
 -buildpath          : \
                       ${bundles.required},\
                       com.osgifx.console.agent.api;version=snapshot
 -privatepackage     : com.osgifx.console.data.*
+-testpath           : ${testing.bundles}

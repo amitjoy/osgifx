@@ -89,10 +89,11 @@ Git-SHA                               =         ${system-allow-fail;git rev-list
 
 -plugin.4.Baseline                    =        \
     aQute.bnd.repository.maven.provider.MavenBndRepository; \
-		  releaseUrl                  =        ${sonatype.portal.api}; \
-		  snapshotUrl                 =        ${sonatype.portal.snapshot}; \
+		  releaseUrl                  =        ${maven.central.url}; \
+          readOnly                    =        true; \
           name                        =        Baseline; \
 		  index                       =        ${.}/maven/release.maven; \
+		  sonatypeMode                =        none; \
           noupdateOnRelease           =        true
 
 -plugin.5.efxclipse                   =         \

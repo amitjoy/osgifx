@@ -121,8 +121,9 @@ public final class XServiceAdmin extends AbstractSnapshotAdmin<XServiceDTO> {
         dto.id     = (Long) ref.getProperty(SERVICE_ID);
         dto.bundle = ref.getBundle().getBundleId();
 
-        dto.properties = new HashMap<>();
-        for (final String key : ref.getPropertyKeys()) {
+        final String[] keys = ref.getPropertyKeys();
+        dto.properties = new HashMap<>((int) (keys.length / 0.75f) + 1);
+        for (final String key : keys) {
             dto.properties.put(key, ref.getProperty(key));
         }
 
@@ -162,15 +163,45 @@ public final class XServiceAdmin extends AbstractSnapshotAdmin<XServiceDTO> {
         return Arrays.asList((String[]) objectClass);
     }
 
-    private String arrayToString(final Object value) {
-        if (value instanceof String[]) {
-            return Arrays.asList((String[]) value).toString();
+    static String arrayToString(final Object value) {
+        if (value == null) {
+            return "";
+        }
+        if (value instanceof Object[]) {
+            return Arrays.deepToString((Object[]) value);
+        }
+        if (value instanceof int[]) {
+            return Arrays.toString((int[]) value);
+        }
+        if (value instanceof long[]) {
+            return Arrays.toString((long[]) value);
+        }
+        if (value instanceof boolean[]) {
+            return Arrays.toString((boolean[]) value);
+        }
+        if (value instanceof double[]) {
+            return Arrays.toString((double[]) value);
+        }
+        if (value instanceof float[]) {
+            return Arrays.toString((float[]) value);
+        }
+        if (value instanceof short[]) {
+            return Arrays.toString((short[]) value);
+        }
+        if (value instanceof byte[]) {
+            return Arrays.toString((byte[]) value);
+        }
+        if (value instanceof char[]) {
+            return Arrays.toString((char[]) value);
         }
         return value.toString();
     }
 
     private List<XBundleInfoDTO> getUsingBundles(final long[] usingBundles, final BundleContext context) {
-        final List<XBundleInfoDTO> bundles = new ArrayList<>();
+        if (usingBundles == null || usingBundles.length == 0) {
+            return java.util.Collections.emptyList();
+        }
+        final List<XBundleInfoDTO> bundles = new ArrayList<>(usingBundles.length);
         for (final long id : usingBundles) {
             final String bsn = bsn(id, context);
 

@@ -18,6 +18,7 @@ package com.osgifx.console.supervisor.snapshot;
 import static com.osgifx.console.supervisor.snapshot.SnapshotAgent.PID;
 
 import java.io.FileReader;
+import java.nio.charset.StandardCharsets;
 import java.util.Collection;
 import java.util.Collections;
 import java.util.List;
@@ -76,13 +77,14 @@ public final class SnapshotAgent implements Agent {
     @Activate
     @Modified
     void init(final Configuration configuration) {
-        if (configuration.location() == null) {
+        if (configuration == null || configuration.location() == null || configuration.location().isBlank()) {
+            snapshotDTO = null;
             return;
         }
         // using gson as a field variable in a component seems very luring but it leads to classloader leaks
         final var gson = new Gson();
-        try {
-            final var reader = new JsonReader(new FileReader(configuration.location()));
+        try (final var fileReader = new FileReader(configuration.location(), StandardCharsets.UTF_8);
+                final var reader = new JsonReader(fileReader)) {
             snapshotDTO = gson.fromJson(reader, SnapshotDTO.class);
         } catch (final Exception e) {
             throw ExceptionUtils.wrap(e);
@@ -192,37 +194,44 @@ public final class SnapshotAgent implements Agent {
 
     @Override
     public List<XBundleDTO> getAllBundles() {
-        return snapshotDTO.bundles;
+        final var dto = snapshotDTO;
+        return dto == null || dto.bundles == null ? Collections.emptyList() : dto.bundles;
     }
 
     @Override
     public List<XComponentDTO> getAllComponents() {
-        return snapshotDTO.components;
+        final var dto = snapshotDTO;
+        return dto == null || dto.components == null ? Collections.emptyList() : dto.components;
     }
 
     @Override
     public List<XConfigurationDTO> getAllConfigurations() {
-        return snapshotDTO.configurations;
+        final var dto = snapshotDTO;
+        return dto == null || dto.configurations == null ? Collections.emptyList() : dto.configurations;
     }
 
     @Override
     public List<XPropertyDTO> getAllProperties() {
-        return snapshotDTO.properties;
+        final var dto = snapshotDTO;
+        return dto == null || dto.properties == null ? Collections.emptyList() : dto.properties;
     }
 
     @Override
     public List<XServiceDTO> getAllServices() {
-        return snapshotDTO.services;
+        final var dto = snapshotDTO;
+        return dto == null || dto.services == null ? Collections.emptyList() : dto.services;
     }
 
     @Override
     public List<XThreadDTO> getAllThreads() {
-        return snapshotDTO.threads;
+        final var dto = snapshotDTO;
+        return dto == null || dto.threads == null ? Collections.emptyList() : dto.threads;
     }
 
     @Override
     public XDmtNodeDTO readDmtNode(final String rootURI) {
-        return snapshotDTO.dmtNodes;
+        final var dto = snapshotDTO;
+        return dto == null ? null : dto.dmtNodes;
     }
 
     @Override
@@ -287,7 +296,8 @@ public final class SnapshotAgent implements Agent {
 
     @Override
     public XMemoryInfoDTO getMemoryInfo() {
-        return snapshotDTO.memoryInfo;
+        final var dto = snapshotDTO;
+        return dto == null ? null : dto.memoryInfo;
     }
 
     @Override
@@ -312,12 +322,14 @@ public final class SnapshotAgent implements Agent {
 
     @Override
     public List<XRoleDTO> getAllRoles() {
-        return snapshotDTO.roles;
+        final var dto = snapshotDTO;
+        return dto == null || dto.roles == null ? Collections.emptyList() : dto.roles;
     }
 
     @Override
     public List<XHealthCheckDTO> getAllHealthChecks() {
-        return snapshotDTO.healthChecks;
+        final var dto = snapshotDTO;
+        return dto == null || dto.healthChecks == null ? Collections.emptyList() : dto.healthChecks;
     }
 
     @Override
@@ -332,37 +344,44 @@ public final class SnapshotAgent implements Agent {
 
     @Override
     public Set<XBundleDTO> getClassloaderLeaks() {
-        return snapshotDTO.classloaderLeaks;
+        final var dto = snapshotDTO;
+        return dto == null || dto.classloaderLeaks == null ? Collections.emptySet() : dto.classloaderLeaks;
     }
 
     @Override
     public List<XHttpComponentDTO> getHttpComponents() {
-        return snapshotDTO.httpComponents;
+        final var dto = snapshotDTO;
+        return dto == null || dto.httpComponents == null ? Collections.emptyList() : dto.httpComponents;
     }
 
     @Override
     public List<XJaxRsComponentDTO> getJaxRsComponents() {
-        return snapshotDTO.jaxRsComponents;
+        final var dto = snapshotDTO;
+        return dto == null || dto.jaxRsComponents == null ? Collections.emptyList() : dto.jaxRsComponents;
     }
 
     @Override
     public List<XCdiContainerDTO> getCdiContainers() {
-        return snapshotDTO.cdiContainers;
+        final var dto = snapshotDTO;
+        return dto == null || dto.cdiContainers == null ? Collections.emptyList() : dto.cdiContainers;
     }
 
     @Override
     public List<XBundleLoggerContextDTO> getBundleLoggerContexts() {
-        return snapshotDTO.bundleLoggerContexts;
+        final var dto = snapshotDTO;
+        return dto == null || dto.bundleLoggerContexts == null ? Collections.emptyList() : dto.bundleLoggerContexts;
     }
 
     @Override
     public XHeapUsageDTO getHeapUsage() {
-        return snapshotDTO.heapUsage;
+        final var dto = snapshotDTO;
+        return dto == null ? null : dto.heapUsage;
     }
 
     @Override
     public RuntimeDTO getRuntimeDTO() {
-        return snapshotDTO.runtime;
+        final var dto = snapshotDTO;
+        return dto == null ? null : dto.runtime;
     }
 
     @Override
@@ -452,12 +471,14 @@ public final class SnapshotAgent implements Agent {
 
     @Override
     public List<XRuntimeCapabilityDTO> getRuntimeCapabilities() {
-        return List.of();
+        final var dto = snapshotDTO;
+        return dto == null || dto.runtimeCapabilities == null ? Collections.emptyList() : dto.runtimeCapabilities;
     }
 
     @Override
     public List<XConditionDTO> getAllConditions() {
-        return snapshotDTO.conditions;
+        final var dto = snapshotDTO;
+        return dto == null || dto.conditions == null ? Collections.emptyList() : dto.conditions;
     }
 
     @Override
@@ -472,100 +493,119 @@ public final class SnapshotAgent implements Agent {
 
     @Override
     public byte[] conditions() {
-        return encode(snapshotDTO.conditions);
+        final var dto = snapshotDTO;
+        return dto == null ? new byte[0] : encode(dto.conditions);
     }
 
     @Override
     public byte[] bundles() {
-        return encode(snapshotDTO.bundles);
+        final var dto = snapshotDTO;
+        return dto == null ? new byte[0] : encode(dto.bundles);
     }
 
     @Override
     public byte[] components() {
-        return encode(snapshotDTO.components);
+        final var dto = snapshotDTO;
+        return dto == null ? new byte[0] : encode(dto.components);
     }
 
     @Override
     public byte[] services() {
-        return encode(snapshotDTO.services);
+        final var dto = snapshotDTO;
+        return dto == null ? new byte[0] : encode(dto.services);
     }
 
     @Override
     public byte[] configurations() {
-        return encode(snapshotDTO.configurations);
+        final var dto = snapshotDTO;
+        return dto == null ? new byte[0] : encode(dto.configurations);
     }
 
     @Override
     public byte[] properties() {
-        return encode(snapshotDTO.properties);
+        final var dto = snapshotDTO;
+        return dto == null ? new byte[0] : encode(dto.properties);
     }
 
     @Override
     public byte[] threads() {
-        return encode(snapshotDTO.threads);
+        final var dto = snapshotDTO;
+        return dto == null ? new byte[0] : encode(dto.threads);
     }
 
     @Override
     public byte[] roles() {
-        return encode(snapshotDTO.roles);
+        final var dto = snapshotDTO;
+        return dto == null ? new byte[0] : encode(dto.roles);
     }
 
     @Override
     public byte[] healthChecks() {
-        return encode(snapshotDTO.healthChecks);
+        final var dto = snapshotDTO;
+        return dto == null ? new byte[0] : encode(dto.healthChecks);
     }
 
     @Override
     public byte[] httpComponents() {
-        return encode(snapshotDTO.httpComponents);
+        final var dto = snapshotDTO;
+        return dto == null ? new byte[0] : encode(dto.httpComponents);
     }
 
     @Override
     public byte[] jaxRsComponents() {
-        return encode(snapshotDTO.jaxRsComponents);
+        final var dto = snapshotDTO;
+        return dto == null ? new byte[0] : encode(dto.jaxRsComponents);
     }
 
     @Override
     public byte[] cdiContainers() {
-        return encode(snapshotDTO.cdiContainers);
+        final var dto = snapshotDTO;
+        return dto == null ? new byte[0] : encode(dto.cdiContainers);
     }
 
     @Override
     public byte[] bundleLoggerContexts() {
-        return encode(snapshotDTO.bundleLoggerContexts);
+        final var dto = snapshotDTO;
+        return dto == null ? new byte[0] : encode(dto.bundleLoggerContexts);
     }
 
     @Override
     public byte[] runtime() {
-        return encode(snapshotDTO.runtime);
+        final var dto = snapshotDTO;
+        return dto == null ? new byte[0] : encode(dto.runtime);
     }
 
     @Override
     public byte[] heapUsage() {
-        return encode(snapshotDTO.heapUsage);
+        final var dto = snapshotDTO;
+        return dto == null ? new byte[0] : encode(dto.heapUsage);
     }
 
     @Override
     public byte[] bundle(long id) {
-        if (snapshotDTO.bundles != null) {
-            return snapshotDTO.bundles.stream().filter(b -> b.id == id).findFirst().map(this::encode).orElse(null);
+        final var dto = snapshotDTO;
+        if (dto != null && dto.bundles != null) {
+            return dto.bundles.stream().filter(b -> b.id == id).findFirst().map(this::encode).orElse(null);
         }
         return null;
     }
 
     @Override
     public byte[] leaks() {
-        return encode(snapshotDTO.classloaderLeaks);
+        final var dto = snapshotDTO;
+        return dto == null ? new byte[0] : encode(dto.classloaderLeaks);
     }
 
     @Override
     public byte[] runtimeCapabilities() {
-        return encode(snapshotDTO.runtimeCapabilities);
+        final var dto = snapshotDTO;
+        return dto == null ? new byte[0] : encode(dto.runtimeCapabilities);
     }
 
     @Override
     public byte[] remoteServices() {
-        return encode(snapshotDTO.remoteServices);
+        final var dto = snapshotDTO;
+        return dto == null ? new byte[0] : encode(dto.remoteServices);
     }
 
     private byte[] encode(Object data) {

@@ -20,11 +20,13 @@ import static org.osgi.service.component.annotations.ReferencePolicy.STATIC;
 
 import java.io.IOException;
 import java.net.ServerSocket;
+import java.net.URI;
 import java.nio.charset.StandardCharsets;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.locks.Condition;
 import java.util.concurrent.locks.Lock;
@@ -75,15 +77,34 @@ public class McpHttpServer implements FxMcpServer {
     private final Map<String, ConnectionContext> activeSseConnections = new ConcurrentHashMap<>();
     private final Lock                           sseConnectionsLock   = new ReentrantLock();
     private final AtomicLong                     eventIdCounter       = new AtomicLong(0);
+    long                                         sseKeepAliveSeconds  = 15L;
 
     // Helper class to hold response, lock, and condition for each SSE connection
     private static class ConnectionContext {
         final HTTPResponse res;
         final Lock         lock      = new ReentrantLock();
         final Condition    condition = lock.newCondition();
+        volatile boolean   closed;
 
         ConnectionContext(HTTPResponse res) {
             this.res = res;
+        }
+    }
+
+    int activeSseConnectionCount() {
+        return activeSseConnections.size();
+    }
+
+    private void closeSseConnection(final String sessionId, final ConnectionContext ctx) {
+        if (sessionId != null) {
+            activeSseConnections.remove(sessionId, ctx);
+        }
+        ctx.lock.lock();
+        try {
+            ctx.closed = true;
+            ctx.condition.signalAll();
+        } finally {
+            ctx.lock.unlock();
         }
     }
 
@@ -126,12 +147,15 @@ public class McpHttpServer implements FxMcpServer {
                 return;
             }
 
-            // CORS Headers
-            res.setHeader("Access-Control-Allow-Origin", origin != null ? origin : "*");
-            res.setHeader("Access-Control-Allow-Methods", "GET, POST, DELETE, OPTIONS");
-            res.setHeader("Access-Control-Allow-Headers",
-                    "Content-Type, Authorization, Accept, MCP-Protocol-Version, Mcp-Session-Id, MCP-Session-Id, Last-Event-ID");
-            res.setHeader("Access-Control-Expose-Headers", "MCP-Protocol-Version, Mcp-Session-Id, MCP-Session-Id");
+            // CORS Headers — only reflect validated loopback origins (never '*')
+            if (origin != null) {
+                res.setHeader("Access-Control-Allow-Origin", origin);
+                res.setHeader("Vary", "Origin");
+                res.setHeader("Access-Control-Allow-Methods", "GET, POST, DELETE, OPTIONS");
+                res.setHeader("Access-Control-Allow-Headers",
+                        "Content-Type, Authorization, Accept, MCP-Protocol-Version, Mcp-Session-Id, MCP-Session-Id, Last-Event-ID");
+                res.setHeader("Access-Control-Expose-Headers", "MCP-Protocol-Version, Mcp-Session-Id, MCP-Session-Id");
+            }
 
             if (HTTPMethod.OPTIONS == req.getMethod()) {
                 res.setStatus(200);
@@ -207,14 +231,8 @@ public class McpHttpServer implements FxMcpServer {
         // Signal all waiting SSE connections to close
         sseConnectionsLock.lock();
         try {
-            activeSseConnections.values().forEach(ctx -> {
-                ctx.lock.lock();
-                try {
-                    ctx.condition.signalAll();
-                } finally {
-                    ctx.lock.unlock();
-                }
-            });
+            activeSseConnections.forEach(this::closeSseConnection);
+            activeSseConnections.clear();
         } finally {
             sseConnectionsLock.unlock();
         }
@@ -231,17 +249,21 @@ public class McpHttpServer implements FxMcpServer {
         final String sseData = "id: " + eventId + "\nevent: message\ndata: " + message + "\n\n";
         final byte[] bytes   = sseData.getBytes(StandardCharsets.UTF_8);
 
-        // Iterate safely over active connections
-        activeSseConnections.values().forEach(ctx -> {
+        // Iterate safely over active connections and evict dead sessions on write error
+        activeSseConnections.forEach((sessionId, ctx) -> {
+            ctx.lock.lock();
             try {
-                // Note: Writing to the output stream from a different thread while the handlers
-                // are blocked might require the underlying server to support concurrent IO.
-                // FusionAuth HTTP server's response output stream should be thread-safe for writing.
+                if (ctx.closed) {
+                    return;
+                }
                 ctx.res.getOutputStream().write(bytes);
                 ctx.res.flush();
             } catch (final IOException e) {
-                logger.atWarning().withException(e).log("Failed to broadcast to SSE client");
-                // Client managed by handler thread lock; will exit on write failure
+                logger.atWarning().withException(e).log("Failed to broadcast to SSE client; closing session: %s",
+                        sessionId);
+                closeSseConnection(sessionId, ctx);
+            } finally {
+                ctx.lock.unlock();
             }
         });
     }
@@ -289,19 +311,25 @@ public class McpHttpServer implements FxMcpServer {
                 logger.atDebug().log("Emitted traditional SSE endpoint: %s", endpointUri);
             }
 
-            // Keep connection open by blocking
+            // Keep connection open and emit periodic SSE keep-alive comments to detect disconnected sockets
+            final byte[] keepAliveBytes = ": keep-alive\n\n".getBytes(StandardCharsets.UTF_8);
             try {
                 ctx.lock.lock();
                 try {
-                    // Wait indefinitely until server stop or client disconnect
-                    ctx.condition.await();
+                    while (!ctx.closed) {
+                        final boolean signaled = ctx.condition.await(sseKeepAliveSeconds, TimeUnit.SECONDS);
+                        if (!signaled && !ctx.closed) {
+                            res.getOutputStream().write(keepAliveBytes);
+                            res.flush();
+                        }
+                    }
                 } finally {
                     ctx.lock.unlock();
                 }
             } catch (final InterruptedException _) {
                 Thread.currentThread().interrupt();
             } finally {
-                activeSseConnections.remove(sessionId);
+                activeSseConnections.remove(sessionId, ctx);
             }
         } catch (final IOException e) {
             // Client likely disconnected, which is normal behavior
@@ -349,12 +377,18 @@ public class McpHttpServer implements FxMcpServer {
                     if (ctx != null) {
                         final long   eventId = eventIdCounter.incrementAndGet();
                         final String sseData = "id: " + eventId + "\nevent: message\ndata: " + responseJson + "\n\n";
+                        ctx.lock.lock();
                         try {
-                            ctx.res.getOutputStream().write(sseData.getBytes(StandardCharsets.UTF_8));
-                            ctx.res.flush();
+                            if (!ctx.closed) {
+                                ctx.res.getOutputStream().write(sseData.getBytes(StandardCharsets.UTF_8));
+                                ctx.res.flush();
+                            }
                         } catch (final IOException e) {
                             logger.atWarning().withException(e).log("Failed to write to SSE client for session: %s",
                                     sessionId);
+                            closeSseConnection(sessionId, ctx);
+                        } finally {
+                            ctx.lock.unlock();
                         }
                     } else {
                         logger.atWarning().log("SSE Connection not found for session: %s", sessionId);
@@ -387,13 +421,25 @@ public class McpHttpServer implements FxMcpServer {
         }
     }
 
-    private boolean isOriginAllowed(final String origin) {
+    boolean isOriginAllowed(final String origin) {
         if (origin == null) {
             return true;
         }
-        return origin.startsWith("http://localhost") || origin.startsWith("https://localhost")
-                || origin.startsWith("http://127.0.0.1") || origin.startsWith("https://127.0.0.1")
-                || origin.startsWith("http://[::1]") || origin.startsWith("https://[::1]") || "null".equals(origin);
+        try {
+            final URI    uri    = new URI(origin);
+            final String scheme = uri.getScheme();
+            final String host   = uri.getHost();
+            if (scheme == null || host == null || uri.getUserInfo() != null) {
+                return false;
+            }
+            if (!"http".equalsIgnoreCase(scheme) && !"https".equalsIgnoreCase(scheme)) {
+                return false;
+            }
+            return "localhost".equalsIgnoreCase(host) || "127.0.0.1".equals(host) || "[::1]".equals(host)
+                    || "::1".equals(host);
+        } catch (final Exception _) {
+            return false;
+        }
     }
 
     private boolean acceptsEventStream(final HTTPRequest req) {
