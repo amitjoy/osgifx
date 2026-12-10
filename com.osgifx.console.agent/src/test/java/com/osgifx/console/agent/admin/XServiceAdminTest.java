@@ -69,7 +69,6 @@ public class XServiceAdminTest {
     }
 
     @Test
-    @SuppressWarnings("unchecked")
     public void testMapFormatsServicePropertiesAndUsingBundles() throws Exception {
         BundleContext       context    = mock(BundleContext.class);
         Bundle              regBundle  = mock(Bundle.class);
