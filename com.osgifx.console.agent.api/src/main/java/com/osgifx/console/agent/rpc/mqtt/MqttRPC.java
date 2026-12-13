@@ -257,33 +257,34 @@ public class MqttRPC<L, R> implements Closeable, RemoteRPC<L, R> {
                                 throw new IOException("MqttRequestMultiplexer is unavailable");
                             }
 
-                            // Build & Send using Fresh ContextBuilder
-                            return withMessageContextBuilder(mcb -> {
-                                Message request = mcb.channel(pubTopic).correlationId(UUID.randomUUID().toString())
-                                        .content(ByteBuffer.wrap(payload)).buildMessage();
+                            final String  replyTopic = pubTopic + "/reply";
+                            final Message request    = withMessageContextBuilder(
+                                    mcb -> mcb.channel(pubTopic).replyTo(replyTopic)
+                                            .correlationId(UUID.randomUUID().toString())
+                                            .content(ByteBuffer.wrap(payload)).buildMessage());
 
-                                // The multiplexer uses this context to know where to listen for the reply
-                                MessageContext responseCtx = mcb.channel(pubTopic + "/reply").buildContext();
+                            // Acquire a separate prototype builder so responseCtx does not mutate request's channel
+                            final MessageContext responseCtx = withMessageContextBuilder(
+                                    mcb -> mcb.channel(replyTopic).buildContext());
 
-                                CancellablePromise<Message> promise = multiplexer.request(request, responseCtx);
-                                try {
-                                    // Block for response with timeout (300 seconds, same as SocketRPC)
-                                    Message response = promise.timeout(300_000L).onFailure(failure -> {
-                                        if (failure instanceof TimeoutException) {
-                                            // Explicitly cancel to clean up resources
-                                            promise.cancel();
-                                        }
-                                    }).getValue();
-                                    return decodeResponse(response, method.getGenericReturnType());
-                                } catch (InvocationTargetException e) {
-                                    throw new RuntimeException(e);
-                                } catch (InterruptedException e) {
-                                    Thread.currentThread().interrupt();
-                                    throw new RuntimeException("RPC Interrupted", e);
-                                } catch (Exception e) {
-                                    throw new RuntimeException(e);
-                                }
-                            });
+                            final CancellablePromise<Message> promise = multiplexer.request(request, responseCtx);
+                            try {
+                                // Block for response with timeout (300 seconds, same as SocketRPC)
+                                final Message response = promise.timeout(300_000L).onFailure(failure -> {
+                                    if (failure instanceof TimeoutException) {
+                                        // Explicitly cancel to clean up resources
+                                        promise.cancel();
+                                    }
+                                }).getValue();
+                                return decodeResponse(response, method.getGenericReturnType());
+                            } catch (InvocationTargetException e) {
+                                throw new RuntimeException(e);
+                            } catch (InterruptedException e) {
+                                Thread.currentThread().interrupt();
+                                throw new RuntimeException("RPC Interrupted", e);
+                            } catch (Exception e) {
+                                throw new RuntimeException(e);
+                            }
                         });
             }
             return remote;
