@@ -16,6 +16,7 @@
 package com.osgifx.console.agent.rpc.mqtt;
 
 import static com.osgifx.console.agent.Agent.AGENT_RPC_MAX_DECOMPRESSED_SIZE_KEY;
+import static in.bytehue.messaging.mqtt5.api.MqttMessageConstants.MQTT_CONNECTION_READY_CONDITION;
 
 import java.io.ByteArrayOutputStream;
 import java.io.Closeable;
@@ -42,6 +43,9 @@ import java.util.concurrent.locks.ReentrantLock;
 import java.util.function.Function;
 
 import org.osgi.framework.BundleContext;
+import org.osgi.framework.Filter;
+import org.osgi.framework.FrameworkUtil;
+import org.osgi.framework.InvalidSyntaxException;
 import org.osgi.framework.ServiceObjects;
 import org.osgi.framework.ServiceReference;
 import org.osgi.service.messaging.Message;
@@ -49,8 +53,11 @@ import org.osgi.service.messaging.MessageContext;
 import org.osgi.service.messaging.MessageContextBuilder;
 import org.osgi.service.messaging.MessagePublisher;
 import org.osgi.service.messaging.MessageSubscription;
+import org.osgi.util.promise.Promise;
 import org.osgi.util.promise.TimeoutException;
+import org.osgi.util.pushstream.PushStream;
 import org.osgi.util.tracker.ServiceTracker;
+import org.osgi.util.tracker.ServiceTrackerCustomizer;
 
 import com.j256.simplelogging.FluentLogger;
 import com.j256.simplelogging.LoggerFactory;
@@ -77,6 +84,15 @@ public class MqttRPC<L, R> implements Closeable, RemoteRPC<L, R> {
     private final ServiceTracker<MessageContextBuilder, MessageContextBuilder>   contextBuilderTracker;
     private final ServiceTracker<MessagePublisher, MessagePublisher>             publisherTracker;
     private final ServiceTracker<MessageSubscription, MessageSubscription>       subscriptionTracker;
+    private final ServiceTracker<Object, Object>                                 connectionReadyTracker;
+
+    // Subscription lifecycle state (guarded by subscriptionLock)
+    private final ReentrantLock     subscriptionLock = new ReentrantLock();
+    private MessageSubscription     activeSubscriber;
+    private PushStream<Message>     activeSubscription;
+    private int                     readyConditionCount;
+    private long                    connectionGeneration;
+    private boolean                 subscribing;
 
     private final String        pubTopic;
     private final String        subTopic;
@@ -140,10 +156,13 @@ public class MqttRPC<L, R> implements Closeable, RemoteRPC<L, R> {
         this.maxDecompressedSize = readMaxDecompressedSize(bundleContext);
 
         // Initialize Trackers
-        this.multiplexerTracker    = new ServiceTracker<>(bundleContext, MqttRequestMultiplexer.class, null);
-        this.contextBuilderTracker = new ServiceTracker<>(bundleContext, MessageContextBuilder.class, null);
-        this.publisherTracker      = new ServiceTracker<>(bundleContext, MessagePublisher.class, null);
-        this.subscriptionTracker   = new ServiceTracker<>(bundleContext, MessageSubscription.class, null);
+        this.multiplexerTracker     = new ServiceTracker<>(bundleContext, MqttRequestMultiplexer.class, null);
+        this.contextBuilderTracker  = new ServiceTracker<>(bundleContext, MessageContextBuilder.class, null);
+        this.publisherTracker       = new ServiceTracker<>(bundleContext, MessagePublisher.class, null);
+        this.subscriptionTracker    = new ServiceTracker<>(bundleContext, MessageSubscription.class,
+                                                           createSubscriptionCustomizer());
+        this.connectionReadyTracker = new ServiceTracker<>(bundleContext, createConnectionReadyFilter(),
+                                                           createConnectionReadyCustomizer());
 
         // Cache local methods and their signatures
         for (Method m : this.local.getClass().getMethods()) {
@@ -179,16 +198,7 @@ public class MqttRPC<L, R> implements Closeable, RemoteRPC<L, R> {
         contextBuilderTracker.open();
         publisherTracker.open();
         subscriptionTracker.open();
-
-        // Subscribe to incoming RPC requests (Server Mode)
-        // Note: Using Optional here is safe for startup, but in dynamic OSGi,
-        // a better pattern would be addingService() in the tracker.
-        // For simplicity/readability, we assume services are present or will retry.
-        Optional.ofNullable(subscriptionTracker.getService()).ifPresent(sub -> {
-            sub.subscribe(subTopic).forEach(msg -> {
-                executor.execute(() -> handleIncomingMessage(msg));
-            });
-        });
+        connectionReadyTracker.open();
     }
 
     @Override
@@ -196,17 +206,222 @@ public class MqttRPC<L, R> implements Closeable, RemoteRPC<L, R> {
         if (stopped.getAndSet(true)) {
             return;
         }
+        closeActiveSubscription();
         if (local instanceof Closeable) {
             try {
                 ((Closeable) local).close();
             } catch (final Exception e) {
             }
         }
+        connectionReadyTracker.close();
+        subscriptionTracker.close();
         multiplexerTracker.close();
         contextBuilderTracker.close();
         publisherTracker.close();
-        subscriptionTracker.close();
         executor.shutdownNow();
+    }
+
+    private static Filter createConnectionReadyFilter() {
+        try {
+            return FrameworkUtil.createFilter(MQTT_CONNECTION_READY_CONDITION);
+        } catch (final InvalidSyntaxException e) {
+            throw new IllegalStateException("Invalid MQTT connection ready filter", e);
+        }
+    }
+
+    private ServiceTrackerCustomizer<MessageSubscription, MessageSubscription> createSubscriptionCustomizer() {
+        return new ServiceTrackerCustomizer<MessageSubscription, MessageSubscription>() {
+            @Override
+            public MessageSubscription addingService(final ServiceReference<MessageSubscription> reference) {
+                final MessageSubscription service = bundleContext.getService(reference);
+                if (service == null) {
+                    return null;
+                }
+                subscriptionLock.lock();
+                try {
+                    if (activeSubscriber == null) {
+                        activeSubscriber = service;
+                    }
+                } finally {
+                    subscriptionLock.unlock();
+                }
+                syncSubscription();
+                return service;
+            }
+
+            @Override
+            public void modifiedService(final ServiceReference<MessageSubscription> reference,
+                                        final MessageSubscription service) {
+                // No-op
+            }
+
+            @Override
+            public void removedService(final ServiceReference<MessageSubscription> reference,
+                                       final MessageSubscription service) {
+                PushStream<Message> streamToClose = null;
+                subscriptionLock.lock();
+                try {
+                    if (activeSubscriber == service) {
+                        streamToClose      = activeSubscription;
+                        activeSubscription = null;
+                        activeSubscriber   = subscriptionTracker.getService();
+                    }
+                } finally {
+                    subscriptionLock.unlock();
+                }
+                closeStreamQuietly(streamToClose);
+                bundleContext.ungetService(reference);
+                syncSubscription();
+            }
+        };
+    }
+
+    private ServiceTrackerCustomizer<Object, Object> createConnectionReadyCustomizer() {
+        return new ServiceTrackerCustomizer<Object, Object>() {
+            @Override
+            public Object addingService(final ServiceReference<Object> reference) {
+                final Object service = bundleContext.getService(reference);
+                if (service == null) {
+                    return null;
+                }
+                subscriptionLock.lock();
+                try {
+                    readyConditionCount++;
+                    connectionGeneration++;
+                } finally {
+                    subscriptionLock.unlock();
+                }
+                syncSubscription();
+                return service;
+            }
+
+            @Override
+            public void modifiedService(final ServiceReference<Object> reference, final Object service) {
+                // No-op
+            }
+
+            @Override
+            public void removedService(final ServiceReference<Object> reference, final Object service) {
+                PushStream<Message> streamToClose = null;
+                subscriptionLock.lock();
+                try {
+                    readyConditionCount = Math.max(0, readyConditionCount - 1);
+                    if (readyConditionCount == 0) {
+                        streamToClose      = activeSubscription;
+                        activeSubscription = null;
+                    }
+                } finally {
+                    subscriptionLock.unlock();
+                }
+                closeStreamQuietly(streamToClose);
+                bundleContext.ungetService(reference);
+            }
+        };
+    }
+
+    private void syncSubscription() {
+        PushStream<Message> streamToClose    = null;
+        MessageSubscription subscriberToUse  = null;
+        long                targetGeneration = 0L;
+
+        subscriptionLock.lock();
+        try {
+            if (stopped.get() || readyConditionCount <= 0 || activeSubscriber == null) {
+                streamToClose      = activeSubscription;
+                activeSubscription = null;
+            } else if (activeSubscription == null && !subscribing && subTopic != null && !subTopic.trim().isEmpty()) {
+                subscribing      = true;
+                subscriberToUse  = activeSubscriber;
+                targetGeneration = connectionGeneration;
+            }
+        } finally {
+            subscriptionLock.unlock();
+        }
+
+        closeStreamQuietly(streamToClose);
+
+        if (subscriberToUse == null) {
+            return;
+        }
+
+        PushStream<Message> newStream = null;
+        try {
+            newStream = subscriberToUse.subscribe(subTopic);
+            if (newStream != null) {
+                final PushStream<Message> registeredStream = newStream;
+                final Promise<Void>       closedPromise    = registeredStream.forEach(msg -> {
+                    if (!stopped.get()) {
+                        executor.execute(() -> handleIncomingMessage(msg));
+                    }
+                });
+                if (closedPromise != null) {
+                    closedPromise.onResolve(() -> {
+                        subscriptionLock.lock();
+                        try {
+                            if (activeSubscription == registeredStream) {
+                                activeSubscription = null;
+                            }
+                        } finally {
+                            subscriptionLock.unlock();
+                        }
+                    });
+                }
+            }
+        } catch (final Exception e) {
+            logger.atWarn().msg("Failed to subscribe to MQTT RPC topic '{}'").arg(subTopic).throwable(e).log();
+            closeStreamQuietly(newStream);
+            newStream = null;
+        }
+
+        PushStream<Message> staleStream = null;
+        boolean             retryNeeded = false;
+
+        subscriptionLock.lock();
+        try {
+            subscribing = false;
+            final boolean epochChanged = connectionGeneration != targetGeneration
+                    || activeSubscriber != subscriberToUse;
+            if (newStream != null) {
+                if (stopped.get() || readyConditionCount <= 0 || epochChanged) {
+                    staleStream = newStream;
+                } else {
+                    activeSubscription = newStream;
+                }
+            }
+            if (!stopped.get() && readyConditionCount > 0 && activeSubscriber != null && activeSubscription == null
+                    && epochChanged) {
+                retryNeeded = true;
+            }
+        } finally {
+            subscriptionLock.unlock();
+        }
+
+        closeStreamQuietly(staleStream);
+        if (retryNeeded) {
+            syncSubscription();
+        }
+    }
+
+    private void closeActiveSubscription() {
+        PushStream<Message> streamToClose = null;
+        subscriptionLock.lock();
+        try {
+            streamToClose      = activeSubscription;
+            activeSubscription = null;
+        } finally {
+            subscriptionLock.unlock();
+        }
+        closeStreamQuietly(streamToClose);
+    }
+
+    private void closeStreamQuietly(final PushStream<Message> stream) {
+        if (stream != null) {
+            try {
+                stream.close();
+            } catch (final Exception e) {
+                logger.atDebug().msg("Error closing MQTT RPC subscription stream").throwable(e).log();
+            }
+        }
     }
 
     /**
