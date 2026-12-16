@@ -39,8 +39,6 @@ import org.eclipse.fx.core.di.ContextBoundValue;
 import org.eclipse.fx.core.di.ContextValue;
 import org.eclipse.fx.core.log.FluentLogger;
 import org.eclipse.fx.core.log.Log;
-import org.osgi.framework.FrameworkUtil;
-import org.osgi.util.tracker.ServiceTracker;
 
 import com.google.common.collect.Maps;
 import com.osgifx.console.application.dialog.ConnectToMqttAgentDialog;
@@ -56,7 +54,6 @@ import com.osgifx.console.supervisor.factory.SupervisorFactory;
 import com.osgifx.console.util.fx.Fx;
 import com.osgifx.console.util.fx.FxDialog;
 
-import in.bytehue.messaging.mqtt5.api.MqttClient;
 import javafx.animation.PauseTransition;
 import javafx.application.Platform;
 import javafx.concurrent.Task;
@@ -268,24 +265,6 @@ public final class ConnectToMqttAgentHandler {
                     // @formatter:on
 
                     supervisor.connect(mqttConnection);
-
-                    final var bundleContext = FrameworkUtil.getBundle(getClass()).getBundleContext();
-                    final var tracker       = new ServiceTracker<MqttClient, MqttClient>(bundleContext,
-                                                                                         MqttClient.class.getName(),
-                                                                                         null);
-                    tracker.open();
-                    final var client = tracker.waitForService(settings.timeout == 0 ? 5000 : settings.timeout);
-                    if (client != null) {
-                        try {
-                            client.connect().get(); // wait for connection
-                        } catch (final Exception e) {
-                            throw new ConnectException("MQTT connection failed: " + e.getMessage()
-                                    + " (check broker address, credentials, and network)");
-                        }
-                    } else {
-                        throw new ConnectException("MQTT client service is not available in the OSGi runtime");
-                    }
-                    tracker.close();
 
                     try {
                         final var isPinged = supervisor.getAgent().ping();

@@ -19,9 +19,8 @@ import static com.google.common.base.Preconditions.checkNotNull;
 import static com.osgifx.console.supervisor.Supervisor.RpcType.MQTT_RPC;
 import static com.osgifx.console.supervisor.Supervisor.RpcType.SOCKET_RPC;
 import static com.osgifx.console.supervisor.rpc.RpcSupervisor.CONDITION_ID_VALUE;
-import static com.osgifx.console.supervisor.rpc.RpcSupervisor.MQTT_CONNECTION_LISTENER_FILTER_PROP;
-import static java.util.concurrent.TimeUnit.MILLISECONDS;
 import static org.osgi.service.component.annotations.ReferenceCardinality.OPTIONAL;
+import static org.osgi.service.component.annotations.ReferencePolicy.DYNAMIC;
 import static org.osgi.service.component.annotations.ReferencePolicyOption.GREEDY;
 import static org.osgi.service.condition.Condition.CONDITION_ID;
 
@@ -31,11 +30,7 @@ import java.util.Collection;
 import java.util.Hashtable;
 import java.util.List;
 import java.util.Map;
-import java.util.Optional;
-import java.util.concurrent.CompletableFuture;
-import java.util.concurrent.locks.ReentrantLock;
 
-import org.apache.aries.component.dsl.OSGiResult;
 import org.eclipse.fx.core.log.FluentLogger;
 import org.eclipse.fx.core.log.LoggerFactory;
 import org.osgi.framework.BundleContext;
@@ -48,16 +43,14 @@ import org.osgi.service.component.annotations.Reference;
 import org.osgi.service.component.propertytypes.SatisfyingConditionTarget;
 import org.osgi.service.event.Event;
 import org.osgi.service.event.EventAdmin;
+import org.osgi.service.messaging.Message;
 import org.osgi.service.messaging.MessageSubscription;
+import org.osgi.util.pushstream.PushStream;
 import org.osgi.util.tracker.ServiceTracker;
 
 import com.google.common.base.Strings;
 import com.google.common.collect.Lists;
 import com.google.mu.util.Substring;
-import com.hivemq.client.mqtt.lifecycle.MqttClientConnectedContext;
-import com.hivemq.client.mqtt.lifecycle.MqttClientConnectedListener;
-import com.hivemq.client.mqtt.lifecycle.MqttClientDisconnectedContext;
-import com.hivemq.client.mqtt.lifecycle.MqttClientDisconnectedListener;
 import com.osgifx.console.agent.Agent;
 import com.osgifx.console.agent.dto.XEventDTO;
 import com.osgifx.console.agent.dto.XLogEntryDTO;
@@ -70,27 +63,20 @@ import com.osgifx.console.supervisor.MqttConnection;
 import com.osgifx.console.supervisor.SocketConnection;
 import com.osgifx.console.supervisor.Supervisor;
 
-@Component(property = MQTT_CONNECTION_LISTENER_FILTER_PROP)
+@Component
 @SatisfyingConditionTarget("(" + CONDITION_ID + "=" + CONDITION_ID_VALUE + ")")
-public final class RpcSupervisor extends AbstractRpcSupervisor<Supervisor, Agent>
-        implements Supervisor, MqttClientConnectedListener, MqttClientDisconnectedListener {
+public final class RpcSupervisor extends AbstractRpcSupervisor<Supervisor, Agent> implements Supervisor {
 
-    public static final String CONDITION_ID_VALUE                    = "rpc-agent";
-    public static final String MQTT_CONDITION_ID                     = "mqtt-messaging";
-    public static final String MQTT_CONNECTION_LISTENER_FILTER_KEY   = "mqtt_connection_filter";
-    public static final String MQTT_CONNECTION_LISTENER_FILTER_VALUE = "true";
-    public static final String MQTT_CONNECTION_LISTENER_FILTER_PROP  = MQTT_CONNECTION_LISTENER_FILTER_KEY + "="
-            + MQTT_CONNECTION_LISTENER_FILTER_VALUE;
-    public static final String MQTT_CONNECTION_LISTENER_FILTER       = "(" + MQTT_CONNECTION_LISTENER_FILTER_PROP + ")";
+    public static final String CONDITION_ID_VALUE = "rpc-agent";
+    public static final String MQTT_CONDITION_ID  = "mqtt-messaging";
+    private static final long  LWT_SUB_TIMEOUT_MS = 5_000L;
 
-    private Appendable                 stdout;
-    private Appendable                 stderr;
-    private int                        shell = -100;
-    private CompletableFuture<Boolean> mqttConnectionPromise;
+    private Appendable stdout;
+    private Appendable stderr;
+    private int        shell = -100;
 
     private final List<EventListener>    eventListeners    = Lists.newCopyOnWriteArrayList();
     private final List<LogEntryListener> logEntryListeners = Lists.newCopyOnWriteArrayList();
-    private final ReentrantLock          mqttLock          = new ReentrantLock();
 
     @Reference
     private LoggerFactory factory;
@@ -98,7 +84,7 @@ public final class RpcSupervisor extends AbstractRpcSupervisor<Supervisor, Agent
     @Reference
     private EventAdmin eventAdmin;
 
-    @Reference(cardinality = OPTIONAL, policyOption = GREEDY)
+    @Reference(cardinality = OPTIONAL, policy = DYNAMIC, policyOption = GREEDY)
     private volatile MessageSubscription subscriber;
 
     @Reference
@@ -107,11 +93,9 @@ public final class RpcSupervisor extends AbstractRpcSupervisor<Supervisor, Agent
     @Reference(cardinality = OPTIONAL, policyOption = GREEDY)
     private volatile RpcProgressTracker tracker;
 
-    private FluentLogger  logger;
-    private OSGiResult    pubReg;
-    private OSGiResult    subReg;
-    private BundleContext context;
-    private OSGiResult    mqttMessagingCondition;
+    private FluentLogger                 logger;
+    private BundleContext                context;
+    private volatile PushStream<Message> lwtSubscription;
 
     @Activate
     void activate(final BundleContext context) {
@@ -123,13 +107,9 @@ public final class RpcSupervisor extends AbstractRpcSupervisor<Supervisor, Agent
 
     @Deactivate
     void deactivate() {
-        // this will be called when the agent is disconnected to deregister the service
-        Optional.ofNullable(mqttMessagingCondition).ifPresent(OSGiResult::close);
-        mqttMessagingCondition = null;
-
-        // deregister the MQTT services
-        pubReg.close();
-        subReg.close();
+        closeLwtSubscription();
+        closeRemoteRPC();
+        disconnectMqtt();
     }
 
     @Override
@@ -147,31 +127,48 @@ public final class RpcSupervisor extends AbstractRpcSupervisor<Supervisor, Agent
     public void connect(final MqttConnection mqttConnection) throws Exception {
         checkNotNull(mqttConnection, "'mqttConnection' cannot be null");
 
-        mqttConnectionPromise = new CompletableFuture<>();
-        try {
-            // @formatter:off
-            mqttMessagingCondition = connectToMQTT(
-                                              context,
-                                              configurationAdmin,
-                                              Agent.class,
-                                              this,
-                                              mqttConnection,
-                                              MQTT_CONDITION_ID);
-            // @formatter:on
-            mqttConnectionPromise.get(mqttConnection.timeout(), MILLISECONDS);
+        closeLwtSubscription();
+        connectToMQTT(context, configurationAdmin, Agent.class, this, mqttConnection, MQTT_CONDITION_ID);
 
+        try {
             final var lwtTopic = mqttConnection.lwtTopic();
-            if (subscriber != null && !Strings.isNullOrEmpty(lwtTopic)) {
-                subscriber.subscribe(lwtTopic).forEach(_ -> {
-                    logger.atInfo().log("Server notified about the disconnection of the remote agent");
-                    sendEvent(AGENT_DISCONNECTED_EVENT_TOPIC);
-                });
+            if (!Strings.isNullOrEmpty(lwtTopic)) {
+                final var messageSub = resolveMessageSubscription(
+                        mqttConnection.timeout() <= 0 ? LWT_SUB_TIMEOUT_MS : mqttConnection.timeout());
+                if (messageSub != null) {
+                    lwtSubscription = messageSub.subscribe(lwtTopic);
+                    lwtSubscription.forEach(_ -> {
+                        logger.atInfo().log("Server notified about the disconnection of the remote agent");
+                        sendEvent(AGENT_DISCONNECTED_EVENT_TOPIC);
+                    });
+                }
             }
         } catch (final InterruptedException e) {
             Thread.currentThread().interrupt();
+            closeLwtSubscription();
+            closeRemoteRPC();
+            disconnectMqtt();
             throw e;
         } catch (final Exception e) {
+            closeLwtSubscription();
+            closeRemoteRPC();
+            disconnectMqtt();
             throw e;
+        }
+    }
+
+    private MessageSubscription resolveMessageSubscription(final long timeoutMs) throws InterruptedException {
+        final var bound = subscriber;
+        if (bound != null || context == null) {
+            return bound;
+        }
+        final var subTracker = new ServiceTracker<MessageSubscription, MessageSubscription>(
+                context, MessageSubscription.class, null);
+        subTracker.open();
+        try {
+            return subTracker.waitForService(timeoutMs);
+        } finally {
+            subTracker.close();
         }
     }
 
@@ -243,31 +240,6 @@ public final class RpcSupervisor extends AbstractRpcSupervisor<Supervisor, Agent
         sendEvent(LOG_LISTENER_REMOVED_EVENT_TOPIC);
     }
 
-    @Override
-    public void onConnected(final MqttClientConnectedContext context) {
-        mqttLock.lock();
-        try {
-            logger.atInfo().log("Successfully connected to '%s'", context.getClientConfig().getServerHost());
-            mqttConnectionPromise.complete(true);
-        } finally {
-            mqttLock.unlock();
-        }
-    }
-
-    @Override
-    public void onDisconnected(final MqttClientDisconnectedContext context) {
-        mqttLock.lock();
-        try {
-            logger.atInfo().log("Successfully disconnected from '%s'", context.getClientConfig().getServerHost());
-            final Throwable cause = context.getCause();
-            if (mqttConnectionPromise != null && cause != null) {
-                mqttConnectionPromise.completeExceptionally(cause);
-            }
-        } finally {
-            mqttLock.unlock();
-        }
-    }
-
     public void setStdout(final Appendable out) throws Exception {
         stdout = out;
     }
@@ -328,14 +300,31 @@ public final class RpcSupervisor extends AbstractRpcSupervisor<Supervisor, Agent
 
     @Override
     public void disconnect() throws Exception {
+        closeLwtSubscription();
         if (isOpen()) {
-            getAgent().disconnect();
-            remoteRPC.close();
+            try {
+                getAgent().disconnect();
+            } catch (final Exception e) {
+                logger.atDebug().withException(e).log("Failed to notify remote agent during disconnect");
+            } finally {
+                closeRemoteRPC();
+            }
+        } else {
+            closeRemoteRPC();
         }
-        mqttConnectionPromise = null;
-        // this will be called when the agent is disconnected to deregister the service
-        Optional.ofNullable(mqttMessagingCondition).ifPresent(OSGiResult::close);
-        mqttMessagingCondition = null;
+        disconnectMqtt();
+    }
+
+    private void closeLwtSubscription() {
+        final var sub = lwtSubscription;
+        lwtSubscription = null;
+        if (sub != null) {
+            try {
+                sub.close();
+            } catch (final Exception e) {
+                logger.atDebug().withException(e).log("Error closing LWT subscription stream");
+            }
+        }
     }
 
     public void redirect(final int shell) throws Exception {

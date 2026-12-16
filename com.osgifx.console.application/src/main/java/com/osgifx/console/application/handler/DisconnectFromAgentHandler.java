@@ -29,14 +29,11 @@ import org.eclipse.fx.core.di.ContextBoundValue;
 import org.eclipse.fx.core.di.ContextValue;
 import org.eclipse.fx.core.log.FluentLogger;
 import org.eclipse.fx.core.log.Log;
-import org.osgi.framework.FrameworkUtil;
 
 import com.osgifx.console.application.dialog.SocketConnectionSettingDTO;
 import com.osgifx.console.supervisor.Supervisor;
 import com.osgifx.console.supervisor.factory.SupervisorFactory;
 import com.osgifx.console.supervisor.factory.SupervisorFactory.SupervisorType;
-
-import in.bytehue.messaging.mqtt5.api.MqttClient;
 
 public final class DisconnectFromAgentHandler {
 
@@ -70,22 +67,6 @@ public final class DisconnectFromAgentHandler {
     @Execute
     public void execute() {
         try {
-            final var bundleContext = FrameworkUtil.getBundle(getClass()).getBundleContext();
-            if (bundleContext != null) {
-                final var ref = bundleContext.getServiceReference(MqttClient.class);
-                if (ref != null) {
-                    final var client = bundleContext.getService(ref);
-                    if (client != null) {
-                        try {
-                            client.disconnect();
-                        } catch (final Exception e) {
-                            logger.atWarning().withException(e).log("Failed to disconnect MQTT client");
-                        }
-                        bundleContext.ungetService(ref);
-                    }
-                }
-            }
-
             supervisor.disconnect();
             Stream.of(SupervisorType.values()).forEach(type -> supervisorFactory.removeSupervisor(type));
 

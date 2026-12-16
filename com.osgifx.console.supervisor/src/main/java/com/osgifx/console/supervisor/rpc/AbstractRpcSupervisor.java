@@ -21,7 +21,8 @@ import static com.hivemq.client.mqtt.mqtt5.message.connect.Mqtt5ConnectRestricti
 import static com.hivemq.client.mqtt.mqtt5.message.connect.Mqtt5ConnectRestrictions.DEFAULT_SEND_MAXIMUM_PACKET_SIZE;
 import static com.osgifx.console.supervisor.rpc.AbstractRpcSupervisor.MqttConfig.MAX_CONCURRENT_MSG_TO_RECEIVE;
 import static com.osgifx.console.supervisor.rpc.AbstractRpcSupervisor.MqttConfig.MAX_CONCURRENT_MSG_TO_SEND;
-import static com.osgifx.console.supervisor.rpc.RpcSupervisor.MQTT_CONNECTION_LISTENER_FILTER;
+import static java.util.concurrent.TimeUnit.MILLISECONDS;
+import static java.util.concurrent.TimeUnit.NANOSECONDS;
 import static org.osgi.service.condition.Condition.CONDITION_ID;
 import static org.osgi.service.condition.Condition.INSTANCE;
 
@@ -34,16 +35,21 @@ import java.net.Socket;
 import java.net.SocketTimeoutException;
 import java.net.UnknownHostException;
 import java.util.Map;
+import java.util.UUID;
+import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.TimeoutException;
 
 import javax.net.ssl.SSLSocketFactory;
 
 import org.apache.aries.component.dsl.OSGi;
 import org.apache.aries.component.dsl.OSGiResult;
 import org.osgi.framework.BundleContext;
+import org.osgi.framework.ServiceReference;
 import org.osgi.service.cm.ConfigurationAdmin;
 import org.osgi.service.condition.Condition;
+import org.osgi.util.tracker.ServiceTracker;
 
 import com.google.common.base.Strings;
 import com.google.mu.util.concurrent.Retryer;
@@ -58,6 +64,7 @@ import com.osgifx.console.supervisor.SocketConnection;
 import com.osgifx.console.supervisor.rpc.TokenProvider.TokenConfigDTO;
 import com.osgifx.console.util.configuration.ConfigHelper;
 
+import in.bytehue.messaging.mqtt5.api.MqttClient;
 import in.bytehue.messaging.mqtt5.api.MqttMessageConstants;
 
 public abstract class AbstractRpcSupervisor<S, A> {
@@ -65,6 +72,7 @@ public abstract class AbstractRpcSupervisor<S, A> {
     @interface MqttConfig {
         final int MAX_CONCURRENT_MSG_TO_SEND    = 5;
         final int MAX_CONCURRENT_MSG_TO_RECEIVE = 5;
+        final int DEFAULT_KEEP_ALIVE_INTERVAL   = 60;
 
         String id();
 
@@ -72,9 +80,15 @@ public abstract class AbstractRpcSupervisor<S, A> {
 
         int port();
 
+        boolean activeMode();
+
         boolean cleanStart();
 
-        boolean automaticReconnect();
+        boolean automaticReconnectWithDefaultConfig();
+
+        boolean useSessionExpiry();
+
+        int sessionExpiryInterval();
 
         boolean simpleAuth();
 
@@ -92,8 +106,6 @@ public abstract class AbstractRpcSupervisor<S, A> {
 
         int sendMaximumPacketSize();
 
-        long sessionExpiryInterval();
-
         String[] connectedListenerFilters();
 
         String[] disconnectedListenerFilters();
@@ -103,9 +115,11 @@ public abstract class AbstractRpcSupervisor<S, A> {
 
     private static final int    SOCKET_RPC_BACKOFF_LIMIT      = 4;
     private static final double SOCKET_RPC_BACKOFF_MULTIPLIER = 1.5d;
+    private static final long   DEFAULT_MQTT_TIMEOUT_MS       = 5_000L;
 
     private A                    agent;
-    private A                    rawAgent;          // Unwrapped agent for internal use
+    private A                    rawAgent;              // Unwrapped agent for internal use
+    private OSGiResult           mqttMessagingCondition;
     protected int                port;
     protected int                timeout;
     protected String             host;
@@ -182,22 +196,28 @@ public abstract class AbstractRpcSupervisor<S, A> {
                 });
     }
 
-    protected OSGiResult connectToMQTT(final BundleContext bundleContext,
-                                       final ConfigurationAdmin configurationAdmin,
-                                       final Class<A> agent,
-                                       final S supervisor,
-                                       final MqttConnection connection,
-                                       final String conditionID) throws Exception {
+    protected void connectToMQTT(final BundleContext bundleContext,
+                                 final ConfigurationAdmin configurationAdmin,
+                                 final Class<A> agent,
+                                 final S supervisor,
+                                 final MqttConnection connection,
+                                 final String conditionIdPrefix) throws Exception {
 
-        final var ch = new ConfigHelper<>(MqttConfig.class, configurationAdmin);
+        disconnectMqtt();
+
+        final var conditionID = conditionIdPrefix + "-" + UUID.randomUUID();
+        final var ch          = new ConfigHelper<>(MqttConfig.class, configurationAdmin);
 
         ch.read(MqttMessageConstants.ConfigurationPid.CLIENT);
+        ch.getProperties().remove("automaticReconnect");
         ch.set(ch.d().id(), connection.clientId());
         ch.set(ch.d().server(), connection.server());
         ch.set(ch.d().port(), connection.port());
+        ch.set(ch.d().activeMode(), false);
         ch.set(ch.d().cleanStart(), true);
-        ch.set(ch.d().automaticReconnect(), false);
-        ch.set(ch.d().sessionExpiryInterval(), 0L);
+        ch.set(ch.d().automaticReconnectWithDefaultConfig(), false);
+        ch.set(ch.d().useSessionExpiry(), false);
+        ch.set(ch.d().sessionExpiryInterval(), 0);
 
         String password = null;
         if (!Strings.isNullOrEmpty(connection.username())) {
@@ -216,28 +236,114 @@ public abstract class AbstractRpcSupervisor<S, A> {
             ch.set(ch.d().simpleAuth(), true);
             ch.set(ch.d().username(), connection.username());
             ch.set(ch.d().password(), password);
+        } else {
+            ch.set(ch.d().simpleAuth(), false);
+            ch.set(ch.d().username(), "");
+            ch.set(ch.d().password(), "");
         }
         ch.set(ch.d().sendMaximum(), MAX_CONCURRENT_MSG_TO_SEND);
         ch.set(ch.d().receiveMaximum(), MAX_CONCURRENT_MSG_TO_RECEIVE);
         ch.set(ch.d().maximumPacketSize(), DEFAULT_MAXIMUM_PACKET_SIZE);
-        ch.set(ch.d().keepAliveInterval(), 0);
+        ch.set(ch.d().keepAliveInterval(), MqttConfig.DEFAULT_KEEP_ALIVE_INTERVAL);
         ch.set(ch.d().sendMaximumPacketSize(), DEFAULT_SEND_MAXIMUM_PACKET_SIZE);
-        ch.set(ch.d().connectedListenerFilters(), new String[] { MQTT_CONNECTION_LISTENER_FILTER });
-        ch.set(ch.d().disconnectedListenerFilters(), new String[] { MQTT_CONNECTION_LISTENER_FILTER });
+        ch.set(ch.d().connectedListenerFilters(), new String[0]);
+        ch.set(ch.d().disconnectedListenerFilters(), new String[0]);
         ch.set(ch.d().osgi_ds_satisfying_condition_target(), "(" + CONDITION_ID + "=" + conditionID + ")");
         ch.update();
 
-        // register the condition service to enable messaging client
-        final var result = OSGi.register(Condition.class, INSTANCE, Map.of(CONDITION_ID, conditionID))
+        // Register a unique condition service to activate the messaging client in Passive Mode
+        mqttMessagingCondition = OSGi.register(Condition.class, INSTANCE, Map.of(CONDITION_ID, conditionID))
                 .run(bundleContext);
 
-        final var executor = newFixedThreadPool("fx-supervisor-mqtt-");
-        remoteRPC = new MqttRPC<>(bundleContext, agent, supervisor, connection.subTopic(), connection.pubTopic(),
-                                  executor);
-        this.setRemoteRPC(remoteRPC, agent);
-        remoteRPC.open();
+        final long effectiveTimeoutMs = connection.timeout() <= 0 ? DEFAULT_MQTT_TIMEOUT_MS : connection.timeout();
+        final long deadlineNanos      = System.nanoTime() + MILLISECONDS.toNanos(effectiveTimeoutMs);
+        try {
+            final var  mqttClient  = waitForMqttClient(bundleContext, effectiveTimeoutMs);
+            final long remainingMs = Math.max(1L, MILLISECONDS.convert(deadlineNanos - System.nanoTime(), NANOSECONDS));
+            connectMqttClient(mqttClient, connection, remainingMs);
 
-        return result;
+            final var executor = newFixedThreadPool("fx-supervisor-mqtt-");
+            remoteRPC = new MqttRPC<>(bundleContext, agent, supervisor, connection.subTopic(), connection.pubTopic(),
+                                      executor);
+            this.setRemoteRPC(remoteRPC, agent);
+            remoteRPC.open();
+        } catch (final InterruptedException e) {
+            Thread.currentThread().interrupt();
+            closeRemoteRPC();
+            disconnectMqtt();
+            throw e;
+        } catch (final Exception e) {
+            closeRemoteRPC();
+            disconnectMqtt();
+            throw e;
+        }
+    }
+
+    protected MqttClient waitForMqttClient(final BundleContext context, final long timeoutMs) throws Exception {
+        final var tracker = new ServiceTracker<MqttClient, MqttClient>(context, MqttClient.class, null);
+        tracker.open();
+        try {
+            final var client = tracker.waitForService(timeoutMs);
+            if (client == null) {
+                throw new ConnectException("MQTT client service is not available in the OSGi runtime");
+            }
+            return client;
+        } finally {
+            tracker.close();
+        }
+    }
+
+    protected void connectMqttClient(final MqttClient mqttClient,
+                                     final MqttConnection connection,
+                                     final long timeoutMs) throws Exception {
+        try {
+            mqttClient.connect().get(timeoutMs, MILLISECONDS);
+        } catch (final InterruptedException e) {
+            throw e;
+        } catch (final ExecutionException e) {
+            final var cause   = e.getCause() != null ? e.getCause() : e;
+            final var message = cause.getMessage() != null ? cause.getMessage() : cause.getClass().getSimpleName();
+            throw new ConnectException("MQTT connection failed: " + message
+                    + " (check broker address, credentials, and network)");
+        } catch (final TimeoutException _) {
+            throw new ConnectException("MQTT connection timed out after " + timeoutMs + " ms: Unable to reach "
+                    + connection.server() + ":" + connection.port());
+        } catch (final Exception e) {
+            throw new ConnectException("MQTT connection failed: " + e.getMessage()
+                    + " (check broker address, credentials, and network)");
+        }
+    }
+
+    protected void disconnectMqtt() {
+        final var condition = mqttMessagingCondition;
+        mqttMessagingCondition = null;
+        if (condition == null) {
+            return;
+        }
+        if (bundleContext != null) {
+            try {
+                final ServiceReference<MqttClient> ref = bundleContext.getServiceReference(MqttClient.class);
+                if (ref != null) {
+                    final var client = bundleContext.getService(ref);
+                    try {
+                        if (client != null && client.isConnected()) {
+                            client.disconnect().get(DEFAULT_MQTT_TIMEOUT_MS, MILLISECONDS);
+                        }
+                    } catch (final InterruptedException _) {
+                        Thread.currentThread().interrupt();
+                    } finally {
+                        bundleContext.ungetService(ref);
+                    }
+                }
+            } catch (final Exception _) {
+                // ignore disconnect or invalid BundleContext errors during teardown
+            }
+        }
+        try {
+            condition.close();
+        } catch (final Exception _) {
+            // ignore condition close errors during teardown
+        }
     }
 
     @SuppressWarnings("unchecked")
@@ -267,7 +373,21 @@ public abstract class AbstractRpcSupervisor<S, A> {
     }
 
     public boolean isOpen() {
-        return remoteRPC.isOpen();
+        return remoteRPC != null && remoteRPC.isOpen();
+    }
+
+    protected void closeRemoteRPC() {
+        final var rpc = remoteRPC;
+        remoteRPC = null;
+        agent     = null;
+        rawAgent  = null;
+        if (rpc != null) {
+            try {
+                rpc.close();
+            } catch (final Exception _) {
+                // ignore errors during teardown
+            }
+        }
     }
 
     private void clearSSLProperties() {

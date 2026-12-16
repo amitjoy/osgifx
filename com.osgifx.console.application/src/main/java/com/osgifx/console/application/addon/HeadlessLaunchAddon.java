@@ -113,6 +113,7 @@ public final class HeadlessLaunchAddon {
             }
         } catch (final Exception e) {
             logger.atError().withException(e).log("Failed to establish headless connection");
+            supervisorFactory.removeSupervisor(REMOTE_RPC);
             FxDialog.showExceptionDialog(e, getClass().getClassLoader());
         }
     }

@@ -178,7 +178,7 @@ public class MqttConnection {
          * Sets the username field and returns the builder instance.
          */
         public MqttConnectionBuilder username(final String username) {
-            this.username = requireNonNull(username, "'username' cannot be null");
+            this.username = username;
             return this;
         }
 
@@ -186,7 +186,7 @@ public class MqttConnection {
          * Sets the password field and returns the builder instance.
          */
         public MqttConnectionBuilder password(final String password) {
-            this.password = requireNonNull(password, "'password' cannot be null");
+            this.password = password;
             return this;
         }
 
@@ -194,7 +194,7 @@ public class MqttConnection {
          * Sets the tokenConfig field and returns the builder instance.
          */
         public MqttConnectionBuilder tokenConfig(final String tokenConfig) {
-            this.tokenConfig = requireNonNull(tokenConfig, "'tokenConfig' cannot be null");
+            this.tokenConfig = tokenConfig;
             return this;
         }
 
@@ -218,7 +218,7 @@ public class MqttConnection {
          * Sets the lwtTopic field and returns the builder instance.
          */
         public MqttConnectionBuilder lwtTopic(final String lwtTopic) {
-            this.lwtTopic = requireNonNull(lwtTopic, "'lwtTopic' cannot be null");
+            this.lwtTopic = lwtTopic;
             return this;
         }
 
