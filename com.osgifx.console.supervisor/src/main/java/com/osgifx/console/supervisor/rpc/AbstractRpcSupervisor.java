@@ -65,6 +65,7 @@ public abstract class AbstractRpcSupervisor<S, A> {
     @interface MqttConfig {
         final int MAX_CONCURRENT_MSG_TO_SEND    = 5;
         final int MAX_CONCURRENT_MSG_TO_RECEIVE = 5;
+        final int DEFAULT_KEEP_ALIVE_INTERVAL   = 60;
 
         String id();
 
@@ -72,9 +73,15 @@ public abstract class AbstractRpcSupervisor<S, A> {
 
         int port();
 
+        boolean activeMode();
+
         boolean cleanStart();
 
-        boolean automaticReconnect();
+        boolean automaticReconnectWithDefaultConfig();
+
+        boolean useSessionExpiry();
+
+        int sessionExpiryInterval();
 
         boolean simpleAuth();
 
@@ -91,8 +98,6 @@ public abstract class AbstractRpcSupervisor<S, A> {
         int maximumPacketSize();
 
         int sendMaximumPacketSize();
-
-        long sessionExpiryInterval();
 
         String[] connectedListenerFilters();
 
@@ -192,12 +197,15 @@ public abstract class AbstractRpcSupervisor<S, A> {
         final var ch = new ConfigHelper<>(MqttConfig.class, configurationAdmin);
 
         ch.read(MqttMessageConstants.ConfigurationPid.CLIENT);
+        ch.getProperties().remove("automaticReconnect");
         ch.set(ch.d().id(), connection.clientId());
         ch.set(ch.d().server(), connection.server());
         ch.set(ch.d().port(), connection.port());
+        ch.set(ch.d().activeMode(), false);
         ch.set(ch.d().cleanStart(), true);
-        ch.set(ch.d().automaticReconnect(), false);
-        ch.set(ch.d().sessionExpiryInterval(), 0L);
+        ch.set(ch.d().automaticReconnectWithDefaultConfig(), false);
+        ch.set(ch.d().useSessionExpiry(), false);
+        ch.set(ch.d().sessionExpiryInterval(), 0);
 
         String password = null;
         if (!Strings.isNullOrEmpty(connection.username())) {
@@ -216,11 +224,15 @@ public abstract class AbstractRpcSupervisor<S, A> {
             ch.set(ch.d().simpleAuth(), true);
             ch.set(ch.d().username(), connection.username());
             ch.set(ch.d().password(), password);
+        } else {
+            ch.set(ch.d().simpleAuth(), false);
+            ch.set(ch.d().username(), "");
+            ch.set(ch.d().password(), "");
         }
         ch.set(ch.d().sendMaximum(), MAX_CONCURRENT_MSG_TO_SEND);
         ch.set(ch.d().receiveMaximum(), MAX_CONCURRENT_MSG_TO_RECEIVE);
         ch.set(ch.d().maximumPacketSize(), DEFAULT_MAXIMUM_PACKET_SIZE);
-        ch.set(ch.d().keepAliveInterval(), 0);
+        ch.set(ch.d().keepAliveInterval(), MqttConfig.DEFAULT_KEEP_ALIVE_INTERVAL);
         ch.set(ch.d().sendMaximumPacketSize(), DEFAULT_SEND_MAXIMUM_PACKET_SIZE);
         ch.set(ch.d().connectedListenerFilters(), new String[] { MQTT_CONNECTION_LISTENER_FILTER });
         ch.set(ch.d().disconnectedListenerFilters(), new String[] { MQTT_CONNECTION_LISTENER_FILTER });
