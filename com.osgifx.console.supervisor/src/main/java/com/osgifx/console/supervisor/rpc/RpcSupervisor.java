@@ -22,6 +22,7 @@ import static com.osgifx.console.supervisor.rpc.RpcSupervisor.CONDITION_ID_VALUE
 import static com.osgifx.console.supervisor.rpc.RpcSupervisor.MQTT_CONNECTION_LISTENER_FILTER_PROP;
 import static java.util.concurrent.TimeUnit.MILLISECONDS;
 import static org.osgi.service.component.annotations.ReferenceCardinality.OPTIONAL;
+import static org.osgi.service.component.annotations.ReferencePolicy.DYNAMIC;
 import static org.osgi.service.component.annotations.ReferencePolicyOption.GREEDY;
 import static org.osgi.service.condition.Condition.CONDITION_ID;
 
@@ -31,7 +32,6 @@ import java.util.Collection;
 import java.util.Hashtable;
 import java.util.List;
 import java.util.Map;
-import java.util.Optional;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.locks.ReentrantLock;
 
@@ -48,7 +48,9 @@ import org.osgi.service.component.annotations.Reference;
 import org.osgi.service.component.propertytypes.SatisfyingConditionTarget;
 import org.osgi.service.event.Event;
 import org.osgi.service.event.EventAdmin;
+import org.osgi.service.messaging.Message;
 import org.osgi.service.messaging.MessageSubscription;
+import org.osgi.util.pushstream.PushStream;
 import org.osgi.util.tracker.ServiceTracker;
 
 import com.google.common.base.Strings;
@@ -98,7 +100,7 @@ public final class RpcSupervisor extends AbstractRpcSupervisor<Supervisor, Agent
     @Reference
     private EventAdmin eventAdmin;
 
-    @Reference(cardinality = OPTIONAL, policyOption = GREEDY)
+    @Reference(cardinality = OPTIONAL, policy = DYNAMIC, policyOption = GREEDY)
     private volatile MessageSubscription subscriber;
 
     @Reference
@@ -107,11 +109,10 @@ public final class RpcSupervisor extends AbstractRpcSupervisor<Supervisor, Agent
     @Reference(cardinality = OPTIONAL, policyOption = GREEDY)
     private volatile RpcProgressTracker tracker;
 
-    private FluentLogger  logger;
-    private OSGiResult    pubReg;
-    private OSGiResult    subReg;
-    private BundleContext context;
-    private OSGiResult    mqttMessagingCondition;
+    private FluentLogger                 logger;
+    private BundleContext                context;
+    private OSGiResult                   mqttMessagingCondition;
+    private volatile PushStream<Message> lwtSubscription;
 
     @Activate
     void activate(final BundleContext context) {
@@ -123,13 +124,9 @@ public final class RpcSupervisor extends AbstractRpcSupervisor<Supervisor, Agent
 
     @Deactivate
     void deactivate() {
-        // this will be called when the agent is disconnected to deregister the service
-        Optional.ofNullable(mqttMessagingCondition).ifPresent(OSGiResult::close);
-        mqttMessagingCondition = null;
-
-        // deregister the MQTT services
-        pubReg.close();
-        subReg.close();
+        closeLwtSubscription();
+        closeRemoteRPC();
+        closeMqttCondition();
     }
 
     @Override
@@ -160,9 +157,12 @@ public final class RpcSupervisor extends AbstractRpcSupervisor<Supervisor, Agent
             // @formatter:on
             mqttConnectionPromise.get(mqttConnection.timeout(), MILLISECONDS);
 
-            final var lwtTopic = mqttConnection.lwtTopic();
-            if (subscriber != null && !Strings.isNullOrEmpty(lwtTopic)) {
-                subscriber.subscribe(lwtTopic).forEach(_ -> {
+            final var lwtTopic        = mqttConnection.lwtTopic();
+            final var messageSub      = subscriber;
+            if (messageSub != null && !Strings.isNullOrEmpty(lwtTopic)) {
+                closeLwtSubscription();
+                lwtSubscription = messageSub.subscribe(lwtTopic);
+                lwtSubscription.forEach(_ -> {
                     logger.atInfo().log("Server notified about the disconnection of the remote agent");
                     sendEvent(AGENT_DISCONNECTED_EVENT_TOPIC);
                 });
@@ -328,14 +328,44 @@ public final class RpcSupervisor extends AbstractRpcSupervisor<Supervisor, Agent
 
     @Override
     public void disconnect() throws Exception {
+        closeLwtSubscription();
         if (isOpen()) {
-            getAgent().disconnect();
-            remoteRPC.close();
+            try {
+                getAgent().disconnect();
+            } catch (final Exception e) {
+                logger.atDebug().withException(e).log("Failed to notify remote agent during disconnect");
+            } finally {
+                closeRemoteRPC();
+            }
+        } else {
+            closeRemoteRPC();
         }
         mqttConnectionPromise = null;
-        // this will be called when the agent is disconnected to deregister the service
-        Optional.ofNullable(mqttMessagingCondition).ifPresent(OSGiResult::close);
+        closeMqttCondition();
+    }
+
+    private void closeLwtSubscription() {
+        final var sub = lwtSubscription;
+        lwtSubscription = null;
+        if (sub != null) {
+            try {
+                sub.close();
+            } catch (final Exception e) {
+                logger.atDebug().withException(e).log("Error closing LWT subscription stream");
+            }
+        }
+    }
+
+    private void closeMqttCondition() {
+        final var condition = mqttMessagingCondition;
         mqttMessagingCondition = null;
+        if (condition != null) {
+            try {
+                condition.close();
+            } catch (final Exception e) {
+                logger.atDebug().withException(e).log("Error closing MQTT messaging condition");
+            }
+        }
     }
 
     public void redirect(final int shell) throws Exception {

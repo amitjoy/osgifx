@@ -279,7 +279,21 @@ public abstract class AbstractRpcSupervisor<S, A> {
     }
 
     public boolean isOpen() {
-        return remoteRPC.isOpen();
+        return remoteRPC != null && remoteRPC.isOpen();
+    }
+
+    protected void closeRemoteRPC() {
+        final var rpc = remoteRPC;
+        remoteRPC = null;
+        agent     = null;
+        rawAgent  = null;
+        if (rpc != null) {
+            try {
+                rpc.close();
+            } catch (final Exception _) {
+                // ignore errors during teardown
+            }
+        }
     }
 
     private void clearSSLProperties() {
