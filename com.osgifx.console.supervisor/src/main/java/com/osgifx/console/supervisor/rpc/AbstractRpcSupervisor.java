@@ -325,19 +325,64 @@ public abstract class AbstractRpcSupervisor<S, A> {
             throw e;
         } catch (final ExecutionException e) {
             final var cause   = e.getCause() != null ? e.getCause() : e;
-            final var message = cause.getMessage() != null ? cause.getMessage() : cause.getClass().getSimpleName();
+            final var message = appendDisconnectReason(
+                    cause.getMessage() != null ? cause.getMessage() : cause.getClass().getSimpleName(), mqttClient);
             throw new ConnectException("MQTT connection failed: " + message
                     + " (check broker address, credentials, and network)");
         } catch (final TimeoutException _) {
+            final var reason = safeLastDisconnectReason(mqttClient);
+            final var suffix = reason != null ? " [reason: " + reason + "]" : "";
             throw new ConnectException("MQTT connection timed out after " + timeoutMs + " ms: Unable to reach "
-                    + connection.server() + ":" + connection.port());
+                    + connection.server() + ":" + connection.port() + suffix);
         } catch (final Exception e) {
-            throw new ConnectException("MQTT connection failed: " + e.getMessage()
+            final var message = appendDisconnectReason(
+                    e.getMessage() != null ? e.getMessage() : e.getClass().getSimpleName(), mqttClient);
+            throw new ConnectException("MQTT connection failed: " + message
                     + " (check broker address, credentials, and network)");
         } finally {
             if (passwordBytes != null && (connectFuture == null || connectFuture.isDone())) {
                 Arrays.fill(passwordBytes, (byte) 0);
             }
+        }
+    }
+
+    protected String getLastMqttDisconnectReason() {
+        if (bundleContext == null) {
+            return null;
+        }
+        try {
+            final ServiceReference<MqttClient> ref = bundleContext.getServiceReference(MqttClient.class);
+            if (ref != null) {
+                final var client = bundleContext.getService(ref);
+                try {
+                    return safeLastDisconnectReason(client);
+                } finally {
+                    bundleContext.ungetService(ref);
+                }
+            }
+        } catch (final Exception _) {
+            // ignore invalid BundleContext or service lookup errors
+        }
+        return null;
+    }
+
+    private static String appendDisconnectReason(final String baseMessage, final MqttClient mqttClient) {
+        final var reason = safeLastDisconnectReason(mqttClient);
+        if (reason == null || baseMessage.contains(reason)) {
+            return baseMessage;
+        }
+        return baseMessage + " [reason: " + reason + "]";
+    }
+
+    private static String safeLastDisconnectReason(final MqttClient mqttClient) {
+        if (mqttClient == null) {
+            return null;
+        }
+        try {
+            final var reason = mqttClient.getLastDisconnectReason();
+            return Strings.isNullOrEmpty(reason) ? null : reason;
+        } catch (final Exception _) {
+            return null;
         }
     }
 
