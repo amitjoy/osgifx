@@ -21,6 +21,7 @@ import static com.hivemq.client.mqtt.mqtt5.message.connect.Mqtt5ConnectRestricti
 import static com.hivemq.client.mqtt.mqtt5.message.connect.Mqtt5ConnectRestrictions.DEFAULT_SEND_MAXIMUM_PACKET_SIZE;
 import static com.osgifx.console.supervisor.rpc.AbstractRpcSupervisor.MqttConfig.MAX_CONCURRENT_MSG_TO_RECEIVE;
 import static com.osgifx.console.supervisor.rpc.AbstractRpcSupervisor.MqttConfig.MAX_CONCURRENT_MSG_TO_SEND;
+import static java.nio.charset.StandardCharsets.UTF_8;
 import static java.util.concurrent.TimeUnit.MILLISECONDS;
 import static java.util.concurrent.TimeUnit.NANOSECONDS;
 import static org.osgi.service.condition.Condition.CONDITION_ID;
@@ -34,8 +35,10 @@ import java.net.InetSocketAddress;
 import java.net.Socket;
 import java.net.SocketTimeoutException;
 import java.net.UnknownHostException;
+import java.util.Arrays;
 import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -205,8 +208,9 @@ public abstract class AbstractRpcSupervisor<S, A> {
 
         disconnectMqtt();
 
-        final var conditionID = conditionIdPrefix + "-" + UUID.randomUUID();
-        final var ch          = new ConfigHelper<>(MqttConfig.class, configurationAdmin);
+        final var resolvedPassword = resolveMqttPassword(connection);
+        final var conditionID      = conditionIdPrefix + "-" + UUID.randomUUID();
+        final var ch               = new ConfigHelper<>(MqttConfig.class, configurationAdmin);
 
         ch.read(MqttMessageConstants.ConfigurationPid.CLIENT);
         ch.getProperties().remove("automaticReconnect");
@@ -218,29 +222,10 @@ public abstract class AbstractRpcSupervisor<S, A> {
         ch.set(ch.d().automaticReconnectWithDefaultConfig(), false);
         ch.set(ch.d().useSessionExpiry(), false);
         ch.set(ch.d().sessionExpiryInterval(), 0);
-
-        String password = null;
-        if (!Strings.isNullOrEmpty(connection.username())) {
-            if (!Strings.isNullOrEmpty(connection.password())) {
-                password = connection.password();
-            } else if (!Strings.isNullOrEmpty(connection.tokenConfig())) {
-                final var tokenConfig = TokenProvider.parseJson(connection.tokenConfig(), TokenConfigDTO.class);
-                if (tokenConfig.clientId == null) {
-                    tokenConfig.clientId = connection.clientId();
-                }
-                final var tokenProvider = new TokenProvider(tokenConfig);
-                password = tokenProvider.get();
-            }
-        }
-        if (!Strings.isNullOrEmpty(password)) {
-            ch.set(ch.d().simpleAuth(), true);
-            ch.set(ch.d().username(), connection.username());
-            ch.set(ch.d().password(), password);
-        } else {
-            ch.set(ch.d().simpleAuth(), false);
-            ch.set(ch.d().username(), "");
-            ch.set(ch.d().password(), "");
-        }
+        // Credentials are supplied exclusively in memory via MqttClient.connect(username, password)
+        ch.set(ch.d().simpleAuth(), false);
+        ch.set(ch.d().username(), "");
+        ch.set(ch.d().password(), "");
         ch.set(ch.d().sendMaximum(), MAX_CONCURRENT_MSG_TO_SEND);
         ch.set(ch.d().receiveMaximum(), MAX_CONCURRENT_MSG_TO_RECEIVE);
         ch.set(ch.d().maximumPacketSize(), DEFAULT_MAXIMUM_PACKET_SIZE);
@@ -260,7 +245,7 @@ public abstract class AbstractRpcSupervisor<S, A> {
         try {
             final var  mqttClient  = waitForMqttClient(bundleContext, effectiveTimeoutMs);
             final long remainingMs = Math.max(1L, MILLISECONDS.convert(deadlineNanos - System.nanoTime(), NANOSECONDS));
-            connectMqttClient(mqttClient, connection, remainingMs);
+            connectMqttClient(mqttClient, connection, resolvedPassword, remainingMs);
 
             final var executor = newFixedThreadPool("fx-supervisor-mqtt-");
             remoteRPC = new MqttRPC<>(bundleContext, agent, supervisor, connection.subTopic(), connection.pubTopic(),
@@ -279,6 +264,36 @@ public abstract class AbstractRpcSupervisor<S, A> {
         }
     }
 
+    protected String resolveMqttPassword(final MqttConnection connection) throws ConnectException,
+                                                                                  InterruptedException {
+        if (Strings.isNullOrEmpty(connection.username())) {
+            return null;
+        }
+        if (!Strings.isNullOrEmpty(connection.password())) {
+            return connection.password();
+        }
+        if (!Strings.isNullOrEmpty(connection.tokenConfig())) {
+            try {
+                final var tokenConfig = TokenProvider.parseJson(connection.tokenConfig(), TokenConfigDTO.class);
+                if (tokenConfig == null) {
+                    throw new ConnectException("OAuth token configuration is empty or invalid");
+                }
+                if (tokenConfig.clientId == null) {
+                    tokenConfig.clientId = connection.clientId();
+                }
+                return new TokenProvider(tokenConfig).get();
+            } catch (final ConnectException e) {
+                throw e;
+            } catch (final Exception e) {
+                if (e.getCause() instanceof InterruptedException ie) {
+                    throw ie;
+                }
+                throw new ConnectException("OAuth token acquisition failed: " + e.getMessage());
+            }
+        }
+        return null;
+    }
+
     protected MqttClient waitForMqttClient(final BundleContext context, final long timeoutMs) throws Exception {
         final var tracker = new ServiceTracker<MqttClient, MqttClient>(context, MqttClient.class, null);
         tracker.open();
@@ -295,22 +310,79 @@ public abstract class AbstractRpcSupervisor<S, A> {
 
     protected void connectMqttClient(final MqttClient mqttClient,
                                      final MqttConnection connection,
+                                     final String resolvedPassword,
                                      final long timeoutMs) throws Exception {
+        final boolean hasCredentials = !Strings.isNullOrEmpty(connection.username())
+                && !Strings.isNullOrEmpty(resolvedPassword);
+        final byte[] passwordBytes = hasCredentials ? resolvedPassword.getBytes(UTF_8) : null;
+
+        CompletableFuture<Void> connectFuture = null;
         try {
-            mqttClient.connect().get(timeoutMs, MILLISECONDS);
+            connectFuture = hasCredentials ? mqttClient.connect(connection.username(), passwordBytes)
+                    : mqttClient.connect();
+            connectFuture.get(timeoutMs, MILLISECONDS);
         } catch (final InterruptedException e) {
             throw e;
         } catch (final ExecutionException e) {
             final var cause   = e.getCause() != null ? e.getCause() : e;
-            final var message = cause.getMessage() != null ? cause.getMessage() : cause.getClass().getSimpleName();
+            final var message = appendDisconnectReason(
+                    cause.getMessage() != null ? cause.getMessage() : cause.getClass().getSimpleName(), mqttClient);
             throw new ConnectException("MQTT connection failed: " + message
                     + " (check broker address, credentials, and network)");
         } catch (final TimeoutException _) {
+            final var reason = safeLastDisconnectReason(mqttClient);
+            final var suffix = reason != null ? " [reason: " + reason + "]" : "";
             throw new ConnectException("MQTT connection timed out after " + timeoutMs + " ms: Unable to reach "
-                    + connection.server() + ":" + connection.port());
+                    + connection.server() + ":" + connection.port() + suffix);
         } catch (final Exception e) {
-            throw new ConnectException("MQTT connection failed: " + e.getMessage()
+            final var message = appendDisconnectReason(
+                    e.getMessage() != null ? e.getMessage() : e.getClass().getSimpleName(), mqttClient);
+            throw new ConnectException("MQTT connection failed: " + message
                     + " (check broker address, credentials, and network)");
+        } finally {
+            if (passwordBytes != null && (connectFuture == null || connectFuture.isDone())) {
+                Arrays.fill(passwordBytes, (byte) 0);
+            }
+        }
+    }
+
+    protected String getLastMqttDisconnectReason() {
+        if (bundleContext == null) {
+            return null;
+        }
+        try {
+            final ServiceReference<MqttClient> ref = bundleContext.getServiceReference(MqttClient.class);
+            if (ref != null) {
+                final var client = bundleContext.getService(ref);
+                try {
+                    return safeLastDisconnectReason(client);
+                } finally {
+                    bundleContext.ungetService(ref);
+                }
+            }
+        } catch (final Exception _) {
+            // ignore invalid BundleContext or service lookup errors
+        }
+        return null;
+    }
+
+    private static String appendDisconnectReason(final String baseMessage, final MqttClient mqttClient) {
+        final var reason = safeLastDisconnectReason(mqttClient);
+        if (reason == null || baseMessage.contains(reason)) {
+            return baseMessage;
+        }
+        return baseMessage + " [reason: " + reason + "]";
+    }
+
+    private static String safeLastDisconnectReason(final MqttClient mqttClient) {
+        if (mqttClient == null) {
+            return null;
+        }
+        try {
+            final var reason = mqttClient.getLastDisconnectReason();
+            return Strings.isNullOrEmpty(reason) ? null : reason;
+        } catch (final Exception _) {
+            return null;
         }
     }
 

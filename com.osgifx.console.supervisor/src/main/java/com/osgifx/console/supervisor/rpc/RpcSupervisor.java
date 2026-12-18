@@ -19,6 +19,7 @@ import static com.google.common.base.Preconditions.checkNotNull;
 import static com.osgifx.console.supervisor.Supervisor.RpcType.MQTT_RPC;
 import static com.osgifx.console.supervisor.Supervisor.RpcType.SOCKET_RPC;
 import static com.osgifx.console.supervisor.rpc.RpcSupervisor.CONDITION_ID_VALUE;
+import static in.bytehue.messaging.mqtt5.api.MqttMessageConstants.MQTT_CONNECTION_READY_CONDITION;
 import static org.osgi.service.component.annotations.ReferenceCardinality.OPTIONAL;
 import static org.osgi.service.component.annotations.ReferencePolicy.DYNAMIC;
 import static org.osgi.service.component.annotations.ReferencePolicyOption.GREEDY;
@@ -30,6 +31,7 @@ import java.util.Collection;
 import java.util.Hashtable;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.locks.ReentrantLock;
 
 import org.eclipse.fx.core.log.FluentLogger;
 import org.eclipse.fx.core.log.LoggerFactory;
@@ -41,6 +43,7 @@ import org.osgi.service.component.annotations.Component;
 import org.osgi.service.component.annotations.Deactivate;
 import org.osgi.service.component.annotations.Reference;
 import org.osgi.service.component.propertytypes.SatisfyingConditionTarget;
+import org.osgi.service.condition.Condition;
 import org.osgi.service.event.Event;
 import org.osgi.service.event.EventAdmin;
 import org.osgi.service.messaging.Message;
@@ -77,6 +80,7 @@ public final class RpcSupervisor extends AbstractRpcSupervisor<Supervisor, Agent
 
     private final List<EventListener>    eventListeners    = Lists.newCopyOnWriteArrayList();
     private final List<LogEntryListener> logEntryListeners = Lists.newCopyOnWriteArrayList();
+    private final ReentrantLock          lifecycleLock     = new ReentrantLock();
 
     @Reference
     private LoggerFactory factory;
@@ -96,6 +100,60 @@ public final class RpcSupervisor extends AbstractRpcSupervisor<Supervisor, Agent
     private FluentLogger                 logger;
     private BundleContext                context;
     private volatile PushStream<Message> lwtSubscription;
+    private boolean                      mqttSessionActive;
+    private int                          connectionEpoch;
+    private int                          activeMqttEpoch;
+
+    @Reference(
+        name = "mqttConnectionReady",
+        service = Condition.class,
+        target = MQTT_CONNECTION_READY_CONDITION,
+        cardinality = OPTIONAL,
+        policy = DYNAMIC,
+        policyOption = GREEDY,
+        unbind = "unbindMqttConnectionReady"
+    )
+    void bindMqttConnectionReady(final Condition condition) {
+        // tracked to detect unexpected MQTT broker disconnections
+    }
+
+    void unbindMqttConnectionReady(final Condition condition) {
+        final int droppedEpoch;
+        lifecycleLock.lock();
+        try {
+            if (!mqttSessionActive) {
+                return;
+            }
+            mqttSessionActive = false;
+            droppedEpoch      = activeMqttEpoch;
+        } finally {
+            lifecycleLock.unlock();
+        }
+
+        final var reason = getLastMqttDisconnectReason();
+        if (logger != null) {
+            if (reason != null) {
+                logger.atWarning().log("MQTT broker connection lost (%s)", reason);
+            } else {
+                logger.atWarning().log("MQTT broker connection lost");
+            }
+        }
+
+        Thread.ofVirtual().name("fx-supervisor-mqtt-disconnect").start(() -> {
+            lifecycleLock.lock();
+            try {
+                if (connectionEpoch != droppedEpoch) {
+                    return;
+                }
+                closeLwtSubscription();
+                closeRemoteRPC();
+                disconnectMqtt();
+            } finally {
+                lifecycleLock.unlock();
+            }
+            sendEvent(AGENT_DISCONNECTED_EVENT_TOPIC);
+        });
+    }
 
     @Activate
     void activate(final BundleContext context) {
@@ -107,9 +165,16 @@ public final class RpcSupervisor extends AbstractRpcSupervisor<Supervisor, Agent
 
     @Deactivate
     void deactivate() {
-        closeLwtSubscription();
-        closeRemoteRPC();
-        disconnectMqtt();
+        lifecycleLock.lock();
+        try {
+            mqttSessionActive = false;
+            connectionEpoch++;
+            closeLwtSubscription();
+            closeRemoteRPC();
+            disconnectMqtt();
+        } finally {
+            lifecycleLock.unlock();
+        }
     }
 
     @Override
@@ -120,6 +185,14 @@ public final class RpcSupervisor extends AbstractRpcSupervisor<Supervisor, Agent
     @Override
     public void connect(final SocketConnection socketConnection) throws Exception {
         checkNotNull(socketConnection, "'socketConnection' cannot be null");
+        lifecycleLock.lock();
+        try {
+            mqttSessionActive = false;
+            connectionEpoch++;
+            closeLwtSubscription();
+        } finally {
+            lifecycleLock.unlock();
+        }
         connectToSocket(Agent.class, this, socketConnection);
     }
 
@@ -127,7 +200,15 @@ public final class RpcSupervisor extends AbstractRpcSupervisor<Supervisor, Agent
     public void connect(final MqttConnection mqttConnection) throws Exception {
         checkNotNull(mqttConnection, "'mqttConnection' cannot be null");
 
-        closeLwtSubscription();
+        lifecycleLock.lock();
+        try {
+            mqttSessionActive = false;
+            connectionEpoch++;
+            closeLwtSubscription();
+        } finally {
+            lifecycleLock.unlock();
+        }
+
         connectToMQTT(context, configurationAdmin, Agent.class, this, mqttConnection, MQTT_CONDITION_ID);
 
         try {
@@ -142,6 +223,13 @@ public final class RpcSupervisor extends AbstractRpcSupervisor<Supervisor, Agent
                         sendEvent(AGENT_DISCONNECTED_EVENT_TOPIC);
                     });
                 }
+            }
+            lifecycleLock.lock();
+            try {
+                activeMqttEpoch   = ++connectionEpoch;
+                mqttSessionActive = true;
+            } finally {
+                lifecycleLock.unlock();
             }
         } catch (final InterruptedException e) {
             Thread.currentThread().interrupt();
@@ -300,7 +388,14 @@ public final class RpcSupervisor extends AbstractRpcSupervisor<Supervisor, Agent
 
     @Override
     public void disconnect() throws Exception {
-        closeLwtSubscription();
+        lifecycleLock.lock();
+        try {
+            mqttSessionActive = false;
+            connectionEpoch++;
+            closeLwtSubscription();
+        } finally {
+            lifecycleLock.unlock();
+        }
         if (isOpen()) {
             try {
                 getAgent().disconnect();
