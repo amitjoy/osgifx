@@ -105,6 +105,8 @@ public final class AgentCommand {
         if (config != null) {
             if (config.containsKey("provider")) {
                 System.setProperty(AGENT_MQTT_PROVIDER_KEY, config.get("provider"));
+            } else if (AgentHelper.getProperty(AGENT_MQTT_PROVIDER_KEY, bundleContext) == null) {
+                System.setProperty(AGENT_MQTT_PROVIDER_KEY, AGENT_MQTT_PROVIDER_DEFAULT_VALUE);
             }
             if (config.containsKey("pubTopic")) {
                 System.setProperty(AGENT_MQTT_PUB_TOPIC_KEY, config.get("pubTopic"));

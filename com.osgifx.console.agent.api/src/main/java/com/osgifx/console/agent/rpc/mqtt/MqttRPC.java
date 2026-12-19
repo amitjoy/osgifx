@@ -16,8 +16,6 @@
 package com.osgifx.console.agent.rpc.mqtt;
 
 import static com.osgifx.console.agent.Agent.AGENT_RPC_MAX_DECOMPRESSED_SIZE_KEY;
-import static in.bytehue.messaging.mqtt5.api.MqttMessageConstants.MQTT_CONNECTION_READY_CONDITION;
-import static in.bytehue.messaging.mqtt5.api.MqttMessageConstants.Extension.MESSAGE_EXPIRY_INTERVAL;
 
 import java.io.ByteArrayOutputStream;
 import java.io.Closeable;
@@ -35,30 +33,12 @@ import java.util.Arrays;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.Optional;
-import java.util.UUID;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.locks.ReentrantLock;
-import java.util.function.Function;
 
 import org.osgi.framework.BundleContext;
-import org.osgi.framework.Filter;
-import org.osgi.framework.FrameworkUtil;
-import org.osgi.framework.InvalidSyntaxException;
-import org.osgi.framework.ServiceObjects;
-import org.osgi.framework.ServiceReference;
-import org.osgi.service.messaging.Message;
-import org.osgi.service.messaging.MessageContext;
-import org.osgi.service.messaging.MessageContextBuilder;
-import org.osgi.service.messaging.MessagePublisher;
-import org.osgi.service.messaging.MessageSubscription;
-import org.osgi.util.promise.Promise;
-import org.osgi.util.promise.TimeoutException;
-import org.osgi.util.pushstream.PushStream;
-import org.osgi.util.tracker.ServiceTracker;
-import org.osgi.util.tracker.ServiceTrackerCustomizer;
 
 import com.j256.simplelogging.FluentLogger;
 import com.j256.simplelogging.LoggerFactory;
@@ -69,38 +49,23 @@ import com.osgifx.console.agent.rpc.codec.BinaryCodec;
 import com.osgifx.console.agent.rpc.codec.BinaryCodec.FastByteArrayInputStream;
 import com.osgifx.console.agent.rpc.codec.BinaryCodec.FastByteArrayOutputStream;
 import com.osgifx.console.agent.rpc.codec.Lz4Codec;
+import com.osgifx.console.agent.rpc.mqtt.MqttRpcTransport.IncomingMessageHandler;
 
 import aQute.bnd.exceptions.Exceptions;
-import in.bytehue.messaging.mqtt5.api.CancellablePromise;
-import in.bytehue.messaging.mqtt5.api.MqttRequestMultiplexer;
 
 /**
- * MQTT Implementation of RemoteRPC.
- * Uses MqttRequestMultiplexer for correlating Request/Response.
+ * MQTT 5 implementation of {@link RemoteRPC}.
+ * Supports both OSGi Messaging ({@link MqttProvider#OSGI_MESSAGING}) and
+ * custom {@code Mqtt5Publisher}/{@code Mqtt5Subscriber} ({@link MqttProvider#CUSTOM})
+ * transports using a shared binary + LZ4 wire format.
  */
 public class MqttRPC<L, R> implements Closeable, RemoteRPC<L, R> {
 
-    // Service Trackers
-    private final ServiceTracker<MqttRequestMultiplexer, MqttRequestMultiplexer> multiplexerTracker;
-    private final ServiceTracker<MessageContextBuilder, MessageContextBuilder>   contextBuilderTracker;
-    private final ServiceTracker<MessagePublisher, MessagePublisher>             publisherTracker;
-    private final ServiceTracker<MessageSubscription, MessageSubscription>       subscriptionTracker;
-    private final ServiceTracker<Object, Object>                                 connectionReadyTracker;
-
-    // Subscription lifecycle state (guarded by subscriptionLock)
-    private final ReentrantLock     subscriptionLock = new ReentrantLock();
-    private MessageSubscription     activeSubscriber;
-    private PushStream<Message>     activeSubscription;
-    private int                     readyConditionCount;
-    private long                    connectionGeneration;
-    private boolean                 subscribing;
-
-    private final String        pubTopic;
-    private final String        subTopic;
-    private final BundleContext bundleContext;
-    private final AtomicBoolean started = new AtomicBoolean();
-    private final AtomicBoolean stopped = new AtomicBoolean();
-    private final FluentLogger  logger  = LoggerFactory.getFluentLogger(getClass());
+    private final MqttRpcTransport transport;
+    private final String           pubTopic;
+    private final AtomicBoolean    started = new AtomicBoolean();
+    private final AtomicBoolean    stopped = new AtomicBoolean();
+    private final FluentLogger     logger  = LoggerFactory.getFluentLogger(getClass());
 
     // Shared codec and buffers
     private final BinaryCodec                            codec;
@@ -139,33 +104,34 @@ public class MqttRPC<L, R> implements Closeable, RemoteRPC<L, R> {
     private final ExecutorService executor;
     private final ReentrantLock   remoteLock = new ReentrantLock();
 
-    @SuppressWarnings("unchecked")
     public MqttRPC(final BundleContext bundleContext,
                    final Class<R> remoteClass,
                    final L local,
                    final String pubTopic,
                    final String subTopic,
                    final ExecutorService executor) {
+        this(bundleContext, remoteClass, local, pubTopic, subTopic, executor, MqttProvider.OSGI_MESSAGING);
+    }
 
-        this.bundleContext = bundleContext;
-        this.remoteClass   = remoteClass;
-        this.local         = local == null ? (L) this : local;
-        this.pubTopic      = pubTopic;
-        this.subTopic      = subTopic;
-        this.executor      = executor;
-        this.codec         = new BinaryCodec(bundleContext);
+    @SuppressWarnings("unchecked")
+    public MqttRPC(final BundleContext bundleContext,
+                   final Class<R> remoteClass,
+                   final L local,
+                   final String pubTopic,
+                   final String subTopic,
+                   final ExecutorService executor,
+                   final MqttProvider provider) {
+
+        this.remoteClass = remoteClass;
+        this.local       = local == null ? (L) this : local;
+        this.pubTopic    = pubTopic;
+        this.executor    = executor;
+        this.codec       = new BinaryCodec(bundleContext);
 
         // Read max decompressed size from configuration
         this.maxDecompressedSize = readMaxDecompressedSize(bundleContext);
-
-        // Initialize Trackers
-        this.multiplexerTracker     = new ServiceTracker<>(bundleContext, MqttRequestMultiplexer.class, null);
-        this.contextBuilderTracker  = new ServiceTracker<>(bundleContext, MessageContextBuilder.class, null);
-        this.publisherTracker       = new ServiceTracker<>(bundleContext, MessagePublisher.class, null);
-        this.subscriptionTracker    = new ServiceTracker<>(bundleContext, MessageSubscription.class,
-                                                           createSubscriptionCustomizer());
-        this.connectionReadyTracker = new ServiceTracker<>(bundleContext, createConnectionReadyFilter(),
-                                                           createConnectionReadyCustomizer());
+        this.transport           = createTransport(
+                bundleContext, subTopic, provider == null ? MqttProvider.OSGI_MESSAGING : provider);
 
         // Cache local methods and their signatures
         for (Method m : this.local.getClass().getMethods()) {
@@ -191,17 +157,26 @@ public class MqttRPC<L, R> implements Closeable, RemoteRPC<L, R> {
         }
     }
 
+    private MqttRpcTransport createTransport(final BundleContext bundleContext,
+                                             final String subTopic,
+                                             final MqttProvider provider) {
+        final IncomingMessageHandler handler = (payload, replyTo, correlationId) -> {
+            if (!stopped.get()) {
+                executor.execute(() -> handleIncomingMessage(payload, replyTo, correlationId));
+            }
+        };
+        if (provider == MqttProvider.CUSTOM) {
+            return CustomMqttTransport.create(bundleContext, subTopic, stopped, logger, handler);
+        }
+        return OsgiMessagingMqttTransport.create(bundleContext, subTopic, stopped, logger, handler);
+    }
+
     @Override
     public void open() {
         if (!started.compareAndSet(false, true)) {
             throw new IllegalStateException("MQTT RPC is already running");
         }
-
-        multiplexerTracker.open();
-        contextBuilderTracker.open();
-        publisherTracker.open();
-        subscriptionTracker.open();
-        connectionReadyTracker.open();
+        transport.open();
     }
 
     @Override
@@ -209,246 +184,14 @@ public class MqttRPC<L, R> implements Closeable, RemoteRPC<L, R> {
         if (stopped.getAndSet(true)) {
             return;
         }
-        closeActiveSubscription();
+        transport.close();
         if (local instanceof Closeable) {
             try {
                 ((Closeable) local).close();
             } catch (final Exception e) {
             }
         }
-        connectionReadyTracker.close();
-        subscriptionTracker.close();
-        multiplexerTracker.close();
-        contextBuilderTracker.close();
-        publisherTracker.close();
         executor.shutdownNow();
-    }
-
-    private static Filter createConnectionReadyFilter() {
-        try {
-            return FrameworkUtil.createFilter(MQTT_CONNECTION_READY_CONDITION);
-        } catch (final InvalidSyntaxException e) {
-            throw new IllegalStateException("Invalid MQTT connection ready filter", e);
-        }
-    }
-
-    private ServiceTrackerCustomizer<MessageSubscription, MessageSubscription> createSubscriptionCustomizer() {
-        return new ServiceTrackerCustomizer<MessageSubscription, MessageSubscription>() {
-            @Override
-            public MessageSubscription addingService(final ServiceReference<MessageSubscription> reference) {
-                final MessageSubscription service = bundleContext.getService(reference);
-                if (service == null) {
-                    return null;
-                }
-                subscriptionLock.lock();
-                try {
-                    if (activeSubscriber == null) {
-                        activeSubscriber = service;
-                    }
-                } finally {
-                    subscriptionLock.unlock();
-                }
-                syncSubscription();
-                return service;
-            }
-
-            @Override
-            public void modifiedService(final ServiceReference<MessageSubscription> reference,
-                                        final MessageSubscription service) {
-                // No-op
-            }
-
-            @Override
-            public void removedService(final ServiceReference<MessageSubscription> reference,
-                                       final MessageSubscription service) {
-                PushStream<Message> streamToClose = null;
-                subscriptionLock.lock();
-                try {
-                    if (activeSubscriber == service) {
-                        streamToClose      = activeSubscription;
-                        activeSubscription = null;
-                        activeSubscriber   = subscriptionTracker.getService();
-                    }
-                } finally {
-                    subscriptionLock.unlock();
-                }
-                closeStreamQuietly(streamToClose);
-                bundleContext.ungetService(reference);
-                syncSubscription();
-            }
-        };
-    }
-
-    private ServiceTrackerCustomizer<Object, Object> createConnectionReadyCustomizer() {
-        return new ServiceTrackerCustomizer<Object, Object>() {
-            @Override
-            public Object addingService(final ServiceReference<Object> reference) {
-                final Object service = bundleContext.getService(reference);
-                if (service == null) {
-                    return null;
-                }
-                subscriptionLock.lock();
-                try {
-                    readyConditionCount++;
-                    connectionGeneration++;
-                } finally {
-                    subscriptionLock.unlock();
-                }
-                syncSubscription();
-                return service;
-            }
-
-            @Override
-            public void modifiedService(final ServiceReference<Object> reference, final Object service) {
-                // No-op
-            }
-
-            @Override
-            public void removedService(final ServiceReference<Object> reference, final Object service) {
-                PushStream<Message> streamToClose = null;
-                subscriptionLock.lock();
-                try {
-                    readyConditionCount = Math.max(0, readyConditionCount - 1);
-                    if (readyConditionCount == 0) {
-                        streamToClose      = activeSubscription;
-                        activeSubscription = null;
-                    }
-                } finally {
-                    subscriptionLock.unlock();
-                }
-                closeStreamQuietly(streamToClose);
-                bundleContext.ungetService(reference);
-            }
-        };
-    }
-
-    private void syncSubscription() {
-        PushStream<Message> streamToClose    = null;
-        MessageSubscription subscriberToUse  = null;
-        long                targetGeneration = 0L;
-
-        subscriptionLock.lock();
-        try {
-            if (stopped.get() || readyConditionCount <= 0 || activeSubscriber == null) {
-                streamToClose      = activeSubscription;
-                activeSubscription = null;
-            } else if (activeSubscription == null && !subscribing && subTopic != null && !subTopic.trim().isEmpty()) {
-                subscribing      = true;
-                subscriberToUse  = activeSubscriber;
-                targetGeneration = connectionGeneration;
-            }
-        } finally {
-            subscriptionLock.unlock();
-        }
-
-        closeStreamQuietly(streamToClose);
-
-        if (subscriberToUse == null) {
-            return;
-        }
-
-        PushStream<Message> newStream = null;
-        try {
-            newStream = subscriberToUse.subscribe(subTopic);
-            if (newStream != null) {
-                final PushStream<Message> registeredStream = newStream;
-                final Promise<Void>       closedPromise    = registeredStream.forEach(msg -> {
-                    if (!stopped.get()) {
-                        executor.execute(() -> handleIncomingMessage(msg));
-                    }
-                });
-                if (closedPromise != null) {
-                    closedPromise.onResolve(() -> {
-                        subscriptionLock.lock();
-                        try {
-                            if (activeSubscription == registeredStream) {
-                                activeSubscription = null;
-                            }
-                        } finally {
-                            subscriptionLock.unlock();
-                        }
-                    });
-                }
-            }
-        } catch (final Exception e) {
-            logger.atWarn().msg("Failed to subscribe to MQTT RPC topic '{}'").arg(subTopic).throwable(e).log();
-            closeStreamQuietly(newStream);
-            newStream = null;
-        }
-
-        PushStream<Message> staleStream = null;
-        boolean             retryNeeded = false;
-
-        subscriptionLock.lock();
-        try {
-            subscribing = false;
-            final boolean epochChanged = connectionGeneration != targetGeneration
-                    || activeSubscriber != subscriberToUse;
-            if (newStream != null) {
-                if (stopped.get() || readyConditionCount <= 0 || epochChanged) {
-                    staleStream = newStream;
-                } else {
-                    activeSubscription = newStream;
-                }
-            }
-            if (!stopped.get() && readyConditionCount > 0 && activeSubscriber != null && activeSubscription == null
-                    && epochChanged) {
-                retryNeeded = true;
-            }
-        } finally {
-            subscriptionLock.unlock();
-        }
-
-        closeStreamQuietly(staleStream);
-        if (retryNeeded) {
-            syncSubscription();
-        }
-    }
-
-    private void closeActiveSubscription() {
-        PushStream<Message> streamToClose = null;
-        subscriptionLock.lock();
-        try {
-            streamToClose      = activeSubscription;
-            activeSubscription = null;
-        } finally {
-            subscriptionLock.unlock();
-        }
-        closeStreamQuietly(streamToClose);
-    }
-
-    private void closeStreamQuietly(final PushStream<Message> stream) {
-        if (stream != null) {
-            try {
-                stream.close();
-            } catch (final Exception e) {
-                logger.atDebug().msg("Error closing MQTT RPC subscription stream").throwable(e).log();
-            }
-        }
-    }
-
-    /**
-     * Safely executes an action with a fresh MessageContextBuilder instance.
-     * Required because MessageContextBuilder is PROTOTYPE scoped.
-     */
-    private <T> T withMessageContextBuilder(Function<MessageContextBuilder, T> action) throws IOException {
-        ServiceReference<MessageContextBuilder> ref = contextBuilderTracker.getServiceReference();
-        if (ref == null)
-            throw new IOException("MessageContextBuilder service unavailable");
-
-        ServiceObjects<MessageContextBuilder> serviceObjects = bundleContext.getServiceObjects(ref);
-        if (serviceObjects == null)
-            throw new IOException("ServiceObjects for MessageContextBuilder unavailable");
-
-        MessageContextBuilder builder = serviceObjects.getService();
-        if (builder == null)
-            throw new IOException("MessageContextBuilder instance is null");
-
-        try {
-            return action.apply(builder);
-        } finally {
-            serviceObjects.ungetService(builder);
-        }
     }
 
     @Override
@@ -466,36 +209,12 @@ public class MqttRPC<L, R> implements Closeable, RemoteRPC<L, R> {
                                 return method.invoke(this, args);
                             }
 
-                            // Encode Request
-                            byte[] payload = encodeRequest(method, args);
-
-                            // Check Service Availability
-                            MqttRequestMultiplexer multiplexer = multiplexerTracker.getService();
-                            if (multiplexer == null) {
-                                throw new IOException("MqttRequestMultiplexer is unavailable");
-                            }
-
-                            final String  replyTopic = pubTopic + "/reply";
-                            final Message request    = withMessageContextBuilder(
-                                    mcb -> mcb.channel(pubTopic).replyTo(replyTopic)
-                                            .correlationId(UUID.randomUUID().toString())
-                                            .extensionEntry(MESSAGE_EXPIRY_INTERVAL, RPC_MESSAGE_EXPIRY_SECONDS)
-                                            .content(ByteBuffer.wrap(payload)).buildMessage());
-
-                            // Acquire a separate prototype builder so responseCtx does not mutate request's channel
-                            final MessageContext responseCtx = withMessageContextBuilder(
-                                    mcb -> mcb.channel(replyTopic).buildContext());
-
-                            final CancellablePromise<Message> promise = multiplexer.request(request, responseCtx);
+                            final byte[] payload    = encodeRequest(method, args);
+                            final String replyTopic = pubTopic + "/reply";
                             try {
-                                // Block for response with timeout (300 seconds, same as SocketRPC)
-                                final Message response = promise.timeout(RPC_TIMEOUT_MS).onFailure(failure -> {
-                                    if (failure instanceof TimeoutException) {
-                                        // Explicitly cancel to clean up resources
-                                        promise.cancel();
-                                    }
-                                }).getValue();
-                                return decodeResponse(response, method.getGenericReturnType());
+                                final ByteBuffer responsePayload = transport.sendRequest(
+                                        pubTopic, replyTopic, payload, RPC_MESSAGE_EXPIRY_SECONDS, RPC_TIMEOUT_MS);
+                                return decodeResponse(responsePayload, method.getGenericReturnType());
                             } catch (InvocationTargetException e) {
                                 throw new RuntimeException(e);
                             } catch (InterruptedException e) {
@@ -615,10 +334,10 @@ public class MqttRPC<L, R> implements Closeable, RemoteRPC<L, R> {
                 && bytes.length == (8 + compLen);
     }
 
-    private Object decodeResponse(Message msg, Type returnType) throws Exception {
-        ByteBuffer payload = msg.payload();
-        byte[]     data    = new byte[payload.remaining()];
-        payload.get(data);
+    private Object decodeResponse(ByteBuffer payload, Type returnType) throws Exception {
+        ByteBuffer slice = payload.duplicate();
+        byte[]     data  = new byte[slice.remaining()];
+        slice.get(data);
 
         InputStream source = new FastByteArrayInputStream(data);
         if (isLz4(data)) {
@@ -637,11 +356,11 @@ public class MqttRPC<L, R> implements Closeable, RemoteRPC<L, R> {
         }
     }
 
-    private void handleIncomingMessage(Message msg) {
+    private void handleIncomingMessage(ByteBuffer payload, String replyTo, String correlId) {
         try {
-            ByteBuffer payload = msg.payload();
-            byte[]     data    = new byte[payload.remaining()];
-            payload.get(data);
+            ByteBuffer slice = payload.duplicate();
+            byte[]     data  = new byte[slice.remaining()];
+            slice.get(data);
 
             // Decode Request
             String       methodName;
@@ -719,9 +438,6 @@ public class MqttRPC<L, R> implements Closeable, RemoteRPC<L, R> {
             }
 
             // Send Response (Dynamic Routing)
-            String replyTo  = msg.getContext().getReplyToChannel();
-            String correlId = msg.getContext().getCorrelationId();
-
             if (replyTo != null && correlId != null) {
                 sendResponse(replyTo, correlId, result, isError, errorMsg);
             }
@@ -732,42 +448,23 @@ public class MqttRPC<L, R> implements Closeable, RemoteRPC<L, R> {
     }
 
     private void sendResponse(String topic, String correlationId, Object result, boolean isError, String errorMsg) {
-        Optional<MessagePublisher> publisherOpt = Optional.ofNullable(publisherTracker.getService());
-
-        if (publisherOpt.isPresent()) {
-            try {
-                // Use Helper to get FRESH builder
-                withMessageContextBuilder(mcb -> {
-                    FastByteArrayOutputStream bout = buffer.get();
-                    byte[]                    payload;
-                    try {
-                        payload = adaptivelyCompress(bout, out -> {
-                            out.writeBoolean(isError);
-                            try {
-                                if (isError) {
-                                    codec.encode(errorMsg, out);
-                                } else {
-                                    codec.encode(result, out);
-                                }
-                            } catch (Exception e) {
-                                throw new IOException(e);
-                            }
-                        });
-                    } catch (IOException e) {
-                        throw new RuntimeException("Compression failed", e);
+        try {
+            final FastByteArrayOutputStream bout    = buffer.get();
+            final byte[]                    payload = adaptivelyCompress(bout, out -> {
+                out.writeBoolean(isError);
+                try {
+                    if (isError) {
+                        codec.encode(errorMsg, out);
+                    } else {
+                        codec.encode(result, out);
                     }
-
-                    Message responseMsg = mcb.channel(topic).correlationId(correlationId)
-                            .extensionEntry(MESSAGE_EXPIRY_INTERVAL, RPC_MESSAGE_EXPIRY_SECONDS)
-                            .content(ByteBuffer.wrap(payload)).buildMessage();
-
-                    publisherOpt.get().publish(responseMsg);
-                    return null;
-                });
-
-            } catch (Exception e) {
-                logger.atError().msg("Failed to send RPC response").throwable(e).log();
-            }
+                } catch (Exception e) {
+                    throw new IOException(e);
+                }
+            });
+            transport.sendResponse(topic, correlationId, payload, RPC_MESSAGE_EXPIRY_SECONDS);
+        } catch (Exception e) {
+            logger.atError().msg("Failed to send RPC response").throwable(e).log();
         }
     }
 
