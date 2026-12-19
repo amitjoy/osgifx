@@ -17,6 +17,7 @@ package com.osgifx.console.agent.rpc.mqtt;
 
 import static com.osgifx.console.agent.Agent.AGENT_RPC_MAX_DECOMPRESSED_SIZE_KEY;
 import static in.bytehue.messaging.mqtt5.api.MqttMessageConstants.MQTT_CONNECTION_READY_CONDITION;
+import static in.bytehue.messaging.mqtt5.api.MqttMessageConstants.Extension.MESSAGE_EXPIRY_INTERVAL;
 
 import java.io.ByteArrayOutputStream;
 import java.io.Closeable;
@@ -123,7 +124,9 @@ public class MqttRPC<L, R> implements Closeable, RemoteRPC<L, R> {
     private final Map<Method, Class<?>>   returnTypeCache           = new HashMap<>();
 
     // Empty array constant for zero-arg methods
-    private static final Object[] EMPTY_OBJECT_ARRAY = new Object[0];
+    private static final Object[] EMPTY_OBJECT_ARRAY         = new Object[0];
+    private static final long     RPC_TIMEOUT_MS             = 300_000L;
+    private static final long     RPC_MESSAGE_EXPIRY_SECONDS = RPC_TIMEOUT_MS / 1_000L;
 
     // Adaptive Compression Threshold
     private final AtomicInteger compressionThreshold  = new AtomicInteger(1024);
@@ -476,6 +479,7 @@ public class MqttRPC<L, R> implements Closeable, RemoteRPC<L, R> {
                             final Message request    = withMessageContextBuilder(
                                     mcb -> mcb.channel(pubTopic).replyTo(replyTopic)
                                             .correlationId(UUID.randomUUID().toString())
+                                            .extensionEntry(MESSAGE_EXPIRY_INTERVAL, RPC_MESSAGE_EXPIRY_SECONDS)
                                             .content(ByteBuffer.wrap(payload)).buildMessage());
 
                             // Acquire a separate prototype builder so responseCtx does not mutate request's channel
@@ -485,7 +489,7 @@ public class MqttRPC<L, R> implements Closeable, RemoteRPC<L, R> {
                             final CancellablePromise<Message> promise = multiplexer.request(request, responseCtx);
                             try {
                                 // Block for response with timeout (300 seconds, same as SocketRPC)
-                                final Message response = promise.timeout(300_000L).onFailure(failure -> {
+                                final Message response = promise.timeout(RPC_TIMEOUT_MS).onFailure(failure -> {
                                     if (failure instanceof TimeoutException) {
                                         // Explicitly cancel to clean up resources
                                         promise.cancel();
@@ -754,6 +758,7 @@ public class MqttRPC<L, R> implements Closeable, RemoteRPC<L, R> {
                     }
 
                     Message responseMsg = mcb.channel(topic).correlationId(correlationId)
+                            .extensionEntry(MESSAGE_EXPIRY_INTERVAL, RPC_MESSAGE_EXPIRY_SECONDS)
                             .content(ByteBuffer.wrap(payload)).buildMessage();
 
                     publisherOpt.get().publish(responseMsg);
