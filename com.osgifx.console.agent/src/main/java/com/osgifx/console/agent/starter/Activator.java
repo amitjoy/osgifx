@@ -46,6 +46,7 @@ import java.util.concurrent.ThreadPoolExecutor;
 import org.osgi.annotation.bundle.Header;
 import org.osgi.framework.BundleActivator;
 import org.osgi.framework.BundleContext;
+import org.osgi.framework.ServiceRegistration;
 
 import com.j256.simplelogging.FluentLogger;
 import com.j256.simplelogging.LoggerFactory;
@@ -99,6 +100,7 @@ public final class Activator implements BundleActivator {
     private ExecutorService              mqttExecutor;
     private RemoteRPC<Agent, Supervisor> mqttRpc;
     private AgentServer                  mqttAgentServer;
+    private ServiceRegistration<?>       mqttCommandExtensionReg;
 
     @Override
     public void start(final BundleContext bundleContext) throws Exception {
@@ -245,6 +247,15 @@ public final class Activator implements BundleActivator {
         mqttRpc.open();
         mqttAgentServer.setEndpoint(mqttRpc);
 
+        if (packageWirings.isByteHueMqttWired()) {
+            try {
+                mqttCommandExtensionReg = MqttRuntimeExtensionFactory.register(
+                        bundleContext, mqttProviderProperty, pubTopic, subTopic);
+            } catch (final Exception e) {
+                logger.atDebug().msg("[OSGi.fx] Error registering MqttCommandExtension").throwable(e).log();
+            }
+        }
+
         isMqttAgentRunning = true;
         logger.atInfo().msg("[OSGi.fx] MQTT agent configured").log();
         logger.atInfo().msg("[OSGi.fx] PUB Topic: {}").arg(pubTopic).log();
@@ -254,6 +265,14 @@ public final class Activator implements BundleActivator {
     public synchronized void stopMqttAgent() throws Exception {
         if (!isMqttAgentRunning) {
             return;
+        }
+        if (mqttCommandExtensionReg != null) {
+            try {
+                mqttCommandExtensionReg.unregister();
+            } catch (final Exception e) {
+                logger.atDebug().msg("[OSGi.fx] Error unregistering MqttCommandExtension").throwable(e).log();
+            }
+            mqttCommandExtensionReg = null;
         }
         if (mqttRpc != null) {
             try {
