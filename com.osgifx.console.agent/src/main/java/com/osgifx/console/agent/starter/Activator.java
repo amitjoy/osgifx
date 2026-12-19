@@ -15,6 +15,7 @@
  ******************************************************************************/
 package com.osgifx.console.agent.starter;
 
+import static com.osgifx.console.agent.Agent.AGENT_MQTT_PROVIDER_CUSTOM_VALUE;
 import static com.osgifx.console.agent.Agent.AGENT_MQTT_PROVIDER_DEFAULT_VALUE;
 import static com.osgifx.console.agent.Agent.AGENT_MQTT_PROVIDER_KEY;
 import static com.osgifx.console.agent.Agent.AGENT_MQTT_PUB_TOPIC_KEY;
@@ -45,6 +46,7 @@ import java.util.concurrent.ThreadPoolExecutor;
 import org.osgi.annotation.bundle.Header;
 import org.osgi.framework.BundleActivator;
 import org.osgi.framework.BundleContext;
+import org.osgi.framework.ServiceRegistration;
 
 import com.j256.simplelogging.FluentLogger;
 import com.j256.simplelogging.LoggerFactory;
@@ -57,6 +59,7 @@ import com.osgifx.console.agent.provider.ClassloaderLeakDetector;
 import com.osgifx.console.agent.provider.PackageWirings;
 import com.osgifx.console.agent.redirector.RedirectOutput;
 import com.osgifx.console.agent.rpc.RemoteRPC;
+import com.osgifx.console.agent.rpc.mqtt.MqttProvider;
 import com.osgifx.console.agent.rpc.mqtt.MqttRPC;
 import com.osgifx.console.agent.rpc.socket.SocketRPC;
 import com.osgifx.console.supervisor.Supervisor;
@@ -97,6 +100,7 @@ public final class Activator implements BundleActivator {
     private ExecutorService              mqttExecutor;
     private RemoteRPC<Agent, Supervisor> mqttRpc;
     private AgentServer                  mqttAgentServer;
+    private ServiceRegistration<?>       mqttCommandExtensionReg;
 
     @Override
     public void start(final BundleContext bundleContext) throws Exception {
@@ -207,30 +211,50 @@ public final class Activator implements BundleActivator {
             return;
         }
 
-        final boolean isOSGiMessagingProviderConfigured = AGENT_MQTT_PROVIDER_DEFAULT_VALUE
-                .equals(mqttProviderProperty);
+        final PackageWirings packageWirings = module.di().getInstance(PackageWirings.class);
+        final MqttProvider   mqttProvider;
 
-        if (isOSGiMessagingProviderConfigured) {
+        if (AGENT_MQTT_PROVIDER_DEFAULT_VALUE.equals(mqttProviderProperty)) {
             logger.atInfo().msg("[OSGi.fx] OSGi messaging provider configured for MQTT communication").log();
 
-            final boolean isOSGiMessagingPackageWired = module.di().getInstance(PackageWirings.class).isMqttWired();
-            if (!isOSGiMessagingPackageWired) {
+            if (!packageWirings.isMqttWired()) {
                 logger.atWarn().msg("[OSGi.fx] OSGi messaging bundle for MQTT not installed").log();
                 return;
             }
-        } else {
+            mqttProvider = MqttProvider.OSGI_MESSAGING;
+        } else if (AGENT_MQTT_PROVIDER_CUSTOM_VALUE.equals(mqttProviderProperty)) {
             logger.atInfo().msg("[OSGi.fx] Custom messaging provider configured for MQTT communication").log();
+
+            if (!packageWirings.isPushStreamWired()) {
+                logger.atWarn().msg("[OSGi.fx] OSGi PushStream bundle for custom MQTT provider not installed").log();
+                return;
+            }
+            mqttProvider = MqttProvider.CUSTOM;
+        } else {
+            logger.atWarn().msg("[OSGi.fx] Unsupported MQTT provider '{}' (expected '{}' or '{}')")
+                    .arg(mqttProviderProperty).arg(AGENT_MQTT_PROVIDER_DEFAULT_VALUE)
+                    .arg(AGENT_MQTT_PROVIDER_CUSTOM_VALUE).log();
+            return;
         }
 
         mqttAgentServer = new AgentServer(module.di(), MQTT_RPC);
         agents.add(mqttAgentServer);
 
         mqttExecutor = newFixedThreadPool();
-        mqttRpc      = new MqttRPC<>(bundleContext, Supervisor.class, mqttAgentServer, pubTopic, subTopic,
-                                     mqttExecutor);
+        mqttRpc      = new MqttRPC<>(bundleContext, Supervisor.class, mqttAgentServer, pubTopic, subTopic, mqttExecutor,
+                                     mqttProvider);
 
         mqttRpc.open();
         mqttAgentServer.setEndpoint(mqttRpc);
+
+        if (packageWirings.isByteHueMqttWired()) {
+            try {
+                mqttCommandExtensionReg = MqttRuntimeExtensionFactory.register(
+                        bundleContext, mqttProviderProperty, pubTopic, subTopic);
+            } catch (final Exception e) {
+                logger.atDebug().msg("[OSGi.fx] Error registering MqttCommandExtension").throwable(e).log();
+            }
+        }
 
         isMqttAgentRunning = true;
         logger.atInfo().msg("[OSGi.fx] MQTT agent configured").log();
@@ -241,6 +265,14 @@ public final class Activator implements BundleActivator {
     public synchronized void stopMqttAgent() throws Exception {
         if (!isMqttAgentRunning) {
             return;
+        }
+        if (mqttCommandExtensionReg != null) {
+            try {
+                mqttCommandExtensionReg.unregister();
+            } catch (final Exception e) {
+                logger.atDebug().msg("[OSGi.fx] Error unregistering MqttCommandExtension").throwable(e).log();
+            }
+            mqttCommandExtensionReg = null;
         }
         if (mqttRpc != null) {
             try {

@@ -55,7 +55,7 @@ To use MQTT, install the OSGi Messaging MQTT 5 provider and configure the client
 *   **Maven Coordinates**: `in.bytehue:in.bytehue.messaging.mqtt5.provider:LATEST` (available from Maven Central)
 *   **Configuration PID**: `in.bytehue.messaging.client`
 
-**Alternative:** Set `osgi.fx.agent.mqtt.provider=custom` and register your own `Mqtt5Publisher` and `Mqtt5Subscriber` OSGi services.
+**Alternative (Custom MQTT 5 Stack):** Set `osgi.fx.agent.mqtt.provider=custom` (with `org.osgi.util.pushstream` installed) and register your own `Mqtt5Publisher` and `Mqtt5Subscriber` OSGi services (`com.osgifx.console.agent.rpc.mqtt.api`). Ensure your bridge maps MQTT 5 `Response Topic` (`Mqtt5Message.responseTopic`), UTF-8 `Correlation Data` (`Mqtt5Message.correlationId`), and optional `Message Expiry Interval` (`Mqtt5Message.expiryInterval`) to and from the broker packets.
 
 > [!NOTE]
 > You must configure `maximumPacketSize` and `sendMaximumPacketSize` to `268435456` (256 MB) in the MQTT client configuration to handle large data payloads.

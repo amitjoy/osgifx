@@ -136,9 +136,15 @@ public class MqttConnection {
 
         /**
          * Sets the clientId field and returns the builder instance.
+         * Validates that the client ID is non-null and contains no MQTT wildcard characters.
          */
         public MqttConnectionBuilder clientId(final String clientId) {
-            this.clientId = requireNonNull(clientId, "'clientId' cannot be null");
+            requireNonNull(clientId, "'clientId' cannot be null");
+            if (clientId.contains("+") || clientId.contains("#")) {
+                throw new IllegalArgumentException(
+                        "'clientId' cannot contain MQTT wildcard characters ('+' or '#')");
+            }
+            this.clientId = clientId;
             return this;
         }
 
@@ -152,11 +158,11 @@ public class MqttConnection {
 
         /**
          * Sets the port field and returns the builder instance.
-         * Validates that the port is greater than zero.
+         * Validates that the port is within the valid TCP port range (1..65535).
          */
         public MqttConnectionBuilder port(final int port) {
-            if (port <= 0) {
-                throw new IllegalArgumentException("'port' cannot be less than or equal to zero");
+            if (port <= 0 || port > 65_535) {
+                throw new IllegalArgumentException("'port' must be between 1 and 65535");
             }
             this.port = port;
             return this;

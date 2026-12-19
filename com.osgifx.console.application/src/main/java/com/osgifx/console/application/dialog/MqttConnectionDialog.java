@@ -30,6 +30,7 @@ import org.controlsfx.control.textfield.CustomTextField;
 import org.controlsfx.control.textfield.TextFields;
 import org.controlsfx.dialog.LoginDialog;
 import org.controlsfx.validation.ValidationSupport;
+import org.controlsfx.validation.Validator;
 import org.eclipse.fx.core.ThreadSynchronize;
 import org.eclipse.fx.core.log.FluentLogger;
 import org.eclipse.fx.core.log.Log;
@@ -195,7 +196,7 @@ public final class MqttConnectionDialog extends Dialog<MqttConnectionSettingDTO>
         final var nameCaption        = "Connection Name";
         final var clientIdCaption    = "Client ID";
         final var serverCaption      = "Server";
-        final var portCaption        = "Port (1883 or 8883)";
+        final var portCaption        = "Port (between 1 and 65535)";
         final var timeoutCaption     = "Timeout in millis";
         final var usernameCaption    = "Username";
         final var passwordCaption    = "Password";
@@ -230,20 +231,27 @@ public final class MqttConnectionDialog extends Dialog<MqttConnectionSettingDTO>
             final var requiredNumberFormat = "'%s' should be a valid integer number";
 
             validationSupport.registerValidator(name, createEmptyValidator(String.format(requiredFormat, nameCaption)));
-            validationSupport.registerValidator(clientId,
-                    createEmptyValidator(String.format(requiredFormat, clientIdCaption)));
+            validationSupport.registerValidator(clientId, Validator.combine(
+                    createEmptyValidator(String.format(requiredFormat, clientIdCaption)),
+                    createPredicateValidator(value -> {
+                        if (value == null) {
+                            return false;
+                        }
+                        final var str = value.toString();
+                        return !str.contains("+") && !str.contains("#");
+                    }, String.format("'%s' cannot contain MQTT wildcard characters ('+' or '#')", clientIdCaption))));
             validationSupport.registerValidator(server,
                     createEmptyValidator(String.format(requiredFormat, serverCaption)));
-            validationSupport.registerValidator(port, createEmptyValidator(String.format(requiredFormat, portCaption)));
-            validationSupport.registerValidator(port, createPredicateValidator(value -> {
-                final var parsedPort = Ints.tryParse(value.toString());
-                return parsedPort != null && (parsedPort == 1883 || parsedPort == 8883);
-            }, String.format(requiredPortFormat, portCaption)));
-            validationSupport.registerValidator(timeout,
-                    createEmptyValidator(String.format(requiredFormat, timeoutCaption)));
-            validationSupport.registerValidator(timeout,
-                    createPredicateValidator(value -> Ints.tryParse(value.toString()) != null,
-                            String.format(requiredNumberFormat, timeoutCaption)));
+            validationSupport.registerValidator(port, Validator.combine(
+                    createEmptyValidator(String.format(requiredFormat, portCaption)),
+                    createPredicateValidator(value -> {
+                        final var parsedPort = value == null ? null : Ints.tryParse(value.toString());
+                        return parsedPort != null && parsedPort >= 1 && parsedPort <= 65_535;
+                    }, String.format(requiredPortFormat, portCaption))));
+            validationSupport.registerValidator(timeout, Validator.combine(
+                    createEmptyValidator(String.format(requiredFormat, timeoutCaption)),
+                    createPredicateValidator(value -> value != null && Ints.tryParse(value.toString()) != null,
+                            String.format(requiredNumberFormat, timeoutCaption))));
             validationSupport.registerValidator(pubTopic,
                     createEmptyValidator(String.format(requiredFormat, pubTopicCaption)));
             validationSupport.registerValidator(subTopic,

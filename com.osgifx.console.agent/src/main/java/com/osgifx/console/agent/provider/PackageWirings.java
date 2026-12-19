@@ -135,7 +135,15 @@ public final class PackageWirings {
     }
 
     public boolean isMqttWired() {
-        return isWired("org.osgi.service.messaging");
+        return isWired("org.osgi.service.messaging") && isWired("in.bytehue.messaging.mqtt5.api");
+    }
+
+    public boolean isPushStreamWired() {
+        return isWired("org.osgi.util.pushstream");
+    }
+
+    public boolean isByteHueMqttWired() {
+        return isWired("in.bytehue.messaging.mqtt5.api");
     }
 
     public boolean isJmxWired() {

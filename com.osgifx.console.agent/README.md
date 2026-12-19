@@ -425,9 +425,9 @@ While Socket communication is great for direct diagnostics, OSGi.fx is heavily o
 The agent uses the **[OSGi Messaging](https://github.com/amitjoy/osgi-messaging)** library (`in.bytehue.messaging.mqtt5.provider`) as its default provider for MQTT 5 RPC.
 
 ### Why `osgi-messaging`?
-1. **OSGi Native**: It seamlessly integrates MQTT 5 capabilities with OSGi framework services using the OSGi Messaging specification.
-2. **High Throughput**: Capable of streaming large binary snapshots and LZ4-compressed RPC payloads with a very low footprint, which is crucial for embedded OSGi runtimes.
-3. **Pluggable Architecture**: Configurable via `osgi.fx.agent.mqtt.provider=osgi-messaging`. If your infrastructure requires a different MQTT ecosystem, you can set the provider to `custom` and register your own `Mqtt5Publisher` and `Mqtt5Subscriber` OSGi services.
+1. **OSGi Native**: It seamlessly integrates MQTT 5 capabilities with OSGi framework services using the OSGi Messaging specification, dynamic `mqtt-ready` / `mqtt.subscription` OSGi conditions, and `mqtt:runtime` diagnostics (where the agent contributes an `OSGi.fx Agent` status row via `MqttCommandExtension`).
+2. **High Throughput & Message Hygiene**: Capable of streaming large binary snapshots and LZ4-compressed RPC payloads with a very low footprint, with automatic 300-second MQTT 5 `Message Expiry Interval` headers on RPC frames.
+3. **Pluggable Custom Bridge (`provider=custom`)**: Configurable via `osgi.fx.agent.mqtt.provider=osgi-messaging` (default). If your gateway already embeds its own MQTT 5 client (e.g., Paho v5, HiveMQ, Eclipse Kura, AWS IoT), set `osgi.fx.agent.mqtt.provider=custom` and register `Mqtt5Publisher` and `Mqtt5Subscriber` OSGi services (`com.osgifx.console.agent.rpc.mqtt.api`) mapping `Mqtt5Message.channel`, `payload`, `responseTopic`, `correlationId`, and `expiryInterval` without installing `osgi-messaging` on the target device.
 
 This integration empowers OSGi.fx to securely manage and introspect edge devices acting as MQTT clients, without needing to establish complex TCP reverse-tunnels into firewalled networks.
 

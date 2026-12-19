@@ -138,6 +138,14 @@ public interface Agent extends AgentSnapshot {
     String AGENT_MQTT_PROVIDER_DEFAULT_VALUE = "osgi-messaging";
 
     /**
+     * The property value indicating a custom {@link Mqtt5Publisher} and
+     * {@link Mqtt5Subscriber} MQTT 5 implementation to use
+     *
+     * @since 7.1
+     */
+    String AGENT_MQTT_PROVIDER_CUSTOM_VALUE = "custom";
+
+    /**
      * The property key to specify the publish topic for publishing the data using MQTT
      */
     String AGENT_MQTT_PUB_TOPIC_KEY = "osgi.fx.agent.mqtt.pubtopic";
