@@ -92,17 +92,14 @@ public final class TokenProvider implements Supplier<String> {
     }
 
     private TokenInfo internalGetToken() throws TokenProviderException {
-        try {
-            final var now = nowProvider.get();
-            // @formatter:off
-            final var client = HttpClient.newBuilder()
-                                         .connectTimeout(Duration.ofSeconds(TOKEN_TIMEOUT))
-                                         .build();
-
+        final var now = nowProvider.get();
+        // @formatter:off
+        try (final var client = HttpClient.newBuilder()
+                                          .connectTimeout(Duration.ofSeconds(TOKEN_TIMEOUT))
+                                          .build()) {
             final var request = HttpRequest.newBuilder()
                                            .uri(URI.create(tokenConfig.authServerURL))
                                            .timeout(Duration.ofSeconds(TOKEN_TIMEOUT))
-                                           .header("Connection", "close")
                                            .header("Content-Type", "application/x-www-form-urlencoded")
                                            .header("Accept", "application/json")
                                            .POST(BodyPublishers.ofString(getPostData(tokenConfig)))

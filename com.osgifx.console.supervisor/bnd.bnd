@@ -19,4 +19,8 @@ Export-Package      : org.osgi.service.cdi,\
                       org.osgi.service.cdi.runtime.dto.template,\
                       org.osgi.service.http.runtime.dto,\
                       org.osgi.service.jaxrs.runtime.dto
+Import-Package      : \
+                      com.osgifx.console.agent.rpc.mqtt.api;'resolution:'=optional,\
+                      sun.misc;'resolution:'=optional,\
+                      *
 -testpath           : ${testing.bundles}
