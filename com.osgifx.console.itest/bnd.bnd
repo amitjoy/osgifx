@@ -1,0 +1,82 @@
+-include                : ${build}/ext/testing.bnd
+-baseline               : 
+-testunresolved         : false
+Bundle-Name             : OSGi.fx Integration Tests
+Test-Cases              : ${classes;HIERARCHY_INDIRECTLY_ANNOTATED;org.junit.platform.commons.annotation.Testable;CONCRETE}
+
+-buildpath              : \
+                          ${bundles.required},\
+                          ${testing.bundles},\
+                          biz.aQute.remote.agent;packages=*,\
+                          com.j256.simplelogging:simplelogging;packages=*,\
+                          com.osgifx.console.agent.api;version=snapshot;packages=*,\
+                          com.osgifx.console.agent;version=snapshot,\
+                          com.osgifx.console.supervisor;version=snapshot,\
+                          in.bytehue.messaging.mqtt5.provider,\
+                          org.osgi.test.common,\
+                          org.osgi.test.junit5,\
+                          org.osgi.test.junit5.cm
+
+-includepackage         : \
+                          com.osgifx.console.api,\
+                          com.osgifx.console.util.configuration,\
+                          in.bytehue.messaging.mqtt5.api,\
+                          org.osgi.service.messaging
+
+-privatepackage         : \
+                          !com.osgifx.console.agent.rpc.mqtt.api,\
+                          com.osgifx.console.agent.rpc.*,\
+                          com.osgifx.console.itest.*
+
+-conditionalpackage     : aQute.*
+-fixupmessages          : 'split', 'private'
+
+Import-Package          : \
+                          javax.annotation;'resolution:'=optional,\
+                          org.osgi.util.promise;version='[1.2,2)',\
+                          sun.misc;'resolution:'=optional,\
+                          *
+
+-runfw                  : org.eclipse.osgi;version=latest
+-runee                  : JavaSE-25
+-runsystempackages.itest: com.sun.net.httpserver
+-runproperties.efx      : \
+                          osgi.compatibility.eagerStart.LazyActivation=true,\
+                          osgi.compatibility.errorOnFailedStart=true,\
+                          tester.unresolved=false
+
+-runbundles             : \
+                          ${bundles.javax},\
+                          org.opentest4j,\
+                          org.apiguardian.api,\
+                          junit-platform-commons,\
+                          junit-platform-engine,\
+                          junit-platform-launcher,\
+                          junit-jupiter-api,\
+                          junit-jupiter-params,\
+                          junit-jupiter-engine,\
+                          org.osgi.test.common,\
+                          org.osgi.test.junit5,\
+                          org.osgi.test.junit5.cm,\
+                          slf4j.api,\
+                          slf4j.simple,\
+                          javax.xml.jre,\
+                          javax.activation,\
+                          jakarta.xml.bind,\
+                          org.apache.commons.lang,\
+                          org.eclipse.fx.core,\
+                          org.eclipse.fx.core.slf4j,\
+                          org.osgi.util.function,\
+                          org.osgi.util.promise;version='[1.3.0,1.3.1)',\
+                          org.osgi.util.pushstream,\
+                          org.apache.felix.converter,\
+                          org.osgi.service.component;version='[1.5.1,1.5.2)',\
+                          org.apache.felix.configadmin,\
+                          org.apache.felix.eventadmin,\
+                          org.apache.felix.scr,\
+                          com.google.gson,\
+                          com.google.guava,\
+                          com.osgifx.console.wrapper.mug,\
+                          org.apache.aries.component-dsl.component-dsl,\
+                          com.osgifx.console.agent;version=snapshot,\
+                          com.osgifx.console.supervisor;version=snapshot
