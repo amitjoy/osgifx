@@ -16,6 +16,8 @@
 package com.osgifx.console.ui.mcp;
 
 import java.io.IOException;
+import java.security.SecureRandom;
+import java.util.Base64;
 
 import javax.inject.Inject;
 import javax.inject.Named;
@@ -42,6 +44,7 @@ import com.osgifx.console.ui.mcp.dialog.McpConfigDialog;
 import com.osgifx.console.ui.mcp.dto.McpLogDTO;
 import com.osgifx.console.ui.mcp.dto.McpToolDTO;
 import com.osgifx.console.util.fx.Fx;
+import com.osgifx.console.util.fx.PeekablePasswordField;
 
 import javafx.collections.FXCollections;
 import javafx.collections.ObservableList;
@@ -53,6 +56,8 @@ import javafx.scene.control.TableColumn;
 import javafx.scene.control.TableView;
 import javafx.scene.image.Image;
 import javafx.scene.image.ImageView;
+import javafx.scene.input.Clipboard;
+import javafx.scene.input.ClipboardContent;
 import javafx.scene.layout.BorderPane;
 import javafx.scene.layout.GridPane;
 
@@ -68,6 +73,10 @@ public final class McpFxController {
     private BorderPane                      root;
     @FXML
     private Button                          actionButton;
+    @FXML
+    private PeekablePasswordField           authTokenField;
+    @FXML
+    private Button                          generateTokenButton;
     @FXML
     private Button                          refreshLogsButton;
     @FXML
@@ -108,9 +117,10 @@ public final class McpFxController {
     @Optional
     private FxMcpServer       fxMcpServer;
 
-    private final ObservableList<McpToolDTO> tools = FXCollections.observableArrayList();
-    private final ObservableList<McpLogDTO>  logs  = FXCollections.observableArrayList();
-    private final Gson                       gson  = new GsonBuilder().setPrettyPrinting().create();
+    private final ObservableList<McpToolDTO> tools        = FXCollections.observableArrayList();
+    private final ObservableList<McpLogDTO>  logs         = FXCollections.observableArrayList();
+    private final Gson                       gson         = new GsonBuilder().setPrettyPrinting().create();
+    private static final SecureRandom        TOKEN_RANDOM = new SecureRandom();
     private TableRowDataFeatures<McpToolDTO> previouslyExpandedTool;
     private TableRowDataFeatures<McpLogDTO>  previouslyExpandedLog;
     private boolean                          isInitialized;
@@ -122,6 +132,8 @@ public final class McpFxController {
             Fx.addTablePlaceholderWhenDisconnected(toolsTable);
             Fx.addTablePlaceholderWhenDisconnected(logsTable);
             actionButton.setDisable(true);
+            authTokenField.setDisable(true);
+            generateTokenButton.setDisable(true);
             refreshLogsButton.setDisable(true);
             clearLogsButton.setDisable(true);
             statusLabel.setDisable(true);
@@ -131,6 +143,8 @@ public final class McpFxController {
             if (!isInitialized) {
                 if (mcpDataProvider == null) {
                     actionButton.setDisable(true);
+                    authTokenField.setDisable(true);
+                    generateTokenButton.setDisable(true);
                     refreshLogsButton.setDisable(true);
                     clearLogsButton.setDisable(true);
                     statusLabel.setText("Status: UNAVAILABLE");
@@ -139,6 +153,8 @@ public final class McpFxController {
                 }
                 if (fxMcpServer == null) {
                     actionButton.setDisable(true);
+                    authTokenField.setDisable(true);
+                    generateTokenButton.setDisable(true);
                     refreshLogsButton.setDisable(true);
                     clearLogsButton.setDisable(true);
                     statusLabel.setText("Status: UNAVAILABLE");
@@ -278,11 +294,14 @@ public final class McpFxController {
     private void updateStatus() {
         final var isStarted = Boolean.getBoolean("is_started_mcp");
         if (isStarted) {
-            statusLabel.setText("Status: RUNNING");
+            final var authSuffix = fxMcpServer != null && fxMcpServer.isAuthEnabled() ? " (Auth: Bearer)" : "";
+            statusLabel.setText("Status: RUNNING" + authSuffix);
             statusLabel.setStyle("-fx-text-fill: green; -fx-font-weight: bold;");
             actionButton.setText("Stop MCP Server");
             actionButton.setGraphic(createIcon("/graphic/icons/stop.png"));
             actionButton.setOnAction(_ -> stopServer());
+            authTokenField.setDisable(true);
+            generateTokenButton.setDisable(true);
             refreshLogsButton.setDisable(false);
             clearLogsButton.setDisable(false);
         } else {
@@ -291,14 +310,18 @@ public final class McpFxController {
             actionButton.setText("Start MCP Server");
             actionButton.setGraphic(createIcon("/graphic/icons/start.png"));
             actionButton.setOnAction(_ -> startServer());
+            authTokenField.setDisable(false);
+            generateTokenButton.setDisable(false);
             refreshLogsButton.setDisable(true);
             clearLogsButton.setDisable(true);
         }
     }
 
     private void startServer() {
+        final var configuredToken = authTokenField != null ? authTokenField.getText() : null;
         executor.runAsync(() -> {
             try {
+                fxMcpServer.setAuthToken(configuredToken);
                 fxMcpServer.start();
                 System.setProperty("is_started_mcp", "true");
                 threadSync.asyncExec(() -> {
@@ -314,6 +337,20 @@ public final class McpFxController {
                 });
             }
         });
+    }
+
+    @FXML
+    private void generateToken() {
+        final byte[] randomBytes = new byte[24];
+        TOKEN_RANDOM.nextBytes(randomBytes);
+        final String token = Base64.getUrlEncoder().withoutPadding().encodeToString(randomBytes);
+        authTokenField.setText(token);
+
+        final var clipboardContent = new ClipboardContent();
+        clipboardContent.putString(token);
+        Clipboard.getSystemClipboard().setContent(clipboardContent);
+
+        Fx.showSuccessNotification("MCP Authentication", "Generated Bearer token and copied to clipboard");
     }
 
     private void stopServer() {
@@ -356,7 +393,11 @@ public final class McpFxController {
         ContextInjectionFactory.inject(dialog, eclipseContext);
         logger.atDebug().log("Injected MCP config dialog to eclipse context");
 
-        dialog.init();
+        final int     port        = fxMcpServer != null ? fxMcpServer.getPort() : 8080;
+        final boolean hasUiToken  = authTokenField != null && authTokenField.getText() != null
+                && !authTokenField.getText().isBlank();
+        final boolean authEnabled = (fxMcpServer != null && fxMcpServer.isAuthEnabled()) || hasUiToken;
+        dialog.init(port, authEnabled);
         dialog.showAndWait();
     }
 

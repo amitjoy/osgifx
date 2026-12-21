@@ -15,6 +15,7 @@
   the License.
 -->
 
+<?import com.osgifx.console.util.fx.PeekablePasswordField?>
 <?import javafx.geometry.Insets?>
 <?import javafx.scene.control.Button?>
 <?import javafx.scene.control.Label?>
@@ -30,6 +31,8 @@
       <HBox alignment="CENTER_LEFT" spacing="5.0" BorderPane.alignment="CENTER">
          <children>
             <Button fx:id="actionButton" mnemonicParsing="false" text="Start MCP Server" />
+            <PeekablePasswordField fx:id="authTokenField" prefWidth="200.0" promptText="Bearer Token (optional)" />
+            <Button fx:id="generateTokenButton" mnemonicParsing="false" onAction="#generateToken" text="Generate Token" />
             <Button fx:id="refreshLogsButton" mnemonicParsing="false" onAction="#refreshLogs" text="Refresh Logs" />
             <Button fx:id="clearLogsButton" mnemonicParsing="false" onAction="#clearLogs" text="Clear Logs" />
             <Button fx:id="configInfoButton" mnemonicParsing="false" onAction="#showConfigInfo" text="Configuration Info" />

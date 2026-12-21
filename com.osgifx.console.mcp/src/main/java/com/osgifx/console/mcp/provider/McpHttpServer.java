@@ -22,6 +22,9 @@ import java.io.IOException;
 import java.net.ServerSocket;
 import java.net.URI;
 import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -37,8 +40,10 @@ import org.eclipse.fx.core.log.LoggerFactory;
 import org.osgi.service.component.annotations.Activate;
 import org.osgi.service.component.annotations.Component;
 import org.osgi.service.component.annotations.Deactivate;
+import org.osgi.service.component.annotations.Modified;
 import org.osgi.service.component.annotations.Reference;
 import org.osgi.service.metatype.annotations.AttributeDefinition;
+import org.osgi.service.metatype.annotations.AttributeType;
 import org.osgi.service.metatype.annotations.Designate;
 import org.osgi.service.metatype.annotations.ObjectClassDefinition;
 
@@ -61,6 +66,14 @@ public class McpHttpServer implements FxMcpServer {
     public @interface Configuration {
         @AttributeDefinition(name = "Port", description = "The port to listen on", required = false)
         int port() default 8080;
+
+        @AttributeDefinition(
+            name = "Auth Token",
+            description = "Optional Bearer token required in the HTTP Authorization header",
+            type = AttributeType.PASSWORD,
+            required = false
+        )
+        String authToken() default "";
     }
 
     @Reference(cardinality = MANDATORY, policy = STATIC)
@@ -69,7 +82,10 @@ public class McpHttpServer implements FxMcpServer {
     @Reference
     private LoggerFactory factory;
     private FluentLogger  logger;
-    private int           port;
+    private volatile int  port = 8080;
+
+    // SHA-256 digest of the expected Bearer token (null when authentication is disabled)
+    private volatile byte[] expectedTokenDigest;
 
     private HTTPServer httpServer;
 
@@ -110,10 +126,43 @@ public class McpHttpServer implements FxMcpServer {
 
     @Activate
     void activate(final Configuration config) {
-        port   = config.port();
         logger = FluentLogger.of(factory.createLogger(getClass().getName()));
+        applyConfiguration(config);
         // Register notification sender to broadcast to all SSE clients
         mcpProvider.getServer().setNotificationSender(this::broadcast);
+    }
+
+    @Modified
+    void modified(final Configuration config) {
+        applyConfiguration(config);
+    }
+
+    private void applyConfiguration(final Configuration config) {
+        if (config != null) {
+            port = config.port();
+            setAuthToken(config.authToken());
+        }
+    }
+
+    @Override
+    public int getPort() {
+        return port;
+    }
+
+    @Override
+    public void setAuthToken(final String authToken) {
+        final byte[] newDigest = (authToken == null || authToken.isBlank()) ? null : sha256(authToken.strip());
+        final byte[] previous  = expectedTokenDigest;
+        expectedTokenDigest    = newDigest;
+
+        if (httpServer != null && !Arrays.equals(previous, newDigest)) {
+            closeAllSseConnections();
+        }
+    }
+
+    @Override
+    public boolean isAuthEnabled() {
+        return expectedTokenDigest != null;
     }
 
     @Deactivate
@@ -154,11 +203,29 @@ public class McpHttpServer implements FxMcpServer {
                 res.setHeader("Access-Control-Allow-Methods", "GET, POST, DELETE, OPTIONS");
                 res.setHeader("Access-Control-Allow-Headers",
                         "Content-Type, Authorization, Accept, MCP-Protocol-Version, Mcp-Session-Id, MCP-Session-Id, Last-Event-ID");
-                res.setHeader("Access-Control-Expose-Headers", "MCP-Protocol-Version, Mcp-Session-Id, MCP-Session-Id");
+                res.setHeader("Access-Control-Expose-Headers",
+                        "MCP-Protocol-Version, Mcp-Session-Id, MCP-Session-Id, WWW-Authenticate");
             }
 
             if (HTTPMethod.OPTIONS == req.getMethod()) {
                 res.setStatus(200);
+                return;
+            }
+
+            // Optional Bearer token authentication (RFC 6750)
+            if (!isAuthorized(req)) {
+                logger.atWarning().log("Rejected unauthorized MCP request: %s %s", req.getMethod(), path);
+                res.setHeader("WWW-Authenticate", "Bearer realm=\"OSGi.fx MCP Server\"");
+                res.setHeader("Content-Type", "application/json");
+                res.setStatus(401);
+                try {
+                    res.getOutputStream()
+                            .write(("{\"jsonrpc\":\"2.0\",\"error\":{\"code\":-32001,"
+                                    + "\"message\":\"Unauthorized: valid Bearer token required\"}}")
+                                            .getBytes(StandardCharsets.UTF_8));
+                } catch (final IOException _) {
+                    // ignore client disconnect
+                }
                 return;
             }
 
@@ -228,7 +295,11 @@ public class McpHttpServer implements FxMcpServer {
             httpServer.close();
             httpServer = null;
         }
-        // Signal all waiting SSE connections to close
+        closeAllSseConnections();
+        logger.atInfo().log("MCP HTTP Server stopped");
+    }
+
+    private void closeAllSseConnections() {
         sseConnectionsLock.lock();
         try {
             activeSseConnections.forEach(this::closeSseConnection);
@@ -236,7 +307,6 @@ public class McpHttpServer implements FxMcpServer {
         } finally {
             sseConnectionsLock.unlock();
         }
-        logger.atInfo().log("MCP HTTP Server stopped");
     }
 
     /**
@@ -439,6 +509,35 @@ public class McpHttpServer implements FxMcpServer {
                     || "::1".equals(host);
         } catch (final Exception _) {
             return false;
+        }
+    }
+
+    boolean isAuthorized(final HTTPRequest req) {
+        final byte[] expected = expectedTokenDigest;
+        if (expected == null) {
+            return true;
+        }
+        final String authHeader = req.getHeader("Authorization");
+        if (authHeader == null) {
+            return false;
+        }
+        final String trimmed = authHeader.strip();
+        if (trimmed.length() <= 7 || !trimmed.regionMatches(true, 0, "Bearer", 0, 6)
+                || !Character.isWhitespace(trimmed.charAt(6))) {
+            return false;
+        }
+        final String providedToken = trimmed.substring(7).strip();
+        if (providedToken.isEmpty()) {
+            return false;
+        }
+        return MessageDigest.isEqual(sha256(providedToken), expected);
+    }
+
+    private static byte[] sha256(final String value) {
+        try {
+            return MessageDigest.getInstance("SHA-256").digest(value.getBytes(StandardCharsets.UTF_8));
+        } catch (final NoSuchAlgorithmException e) {
+            throw new IllegalStateException("SHA-256 algorithm unavailable", e);
         }
     }
 
