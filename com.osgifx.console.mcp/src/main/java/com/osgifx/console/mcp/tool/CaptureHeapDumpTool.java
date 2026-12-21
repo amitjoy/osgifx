@@ -15,6 +15,7 @@
  ******************************************************************************/
 package com.osgifx.console.mcp.tool;
 
+import static com.osgifx.console.mcp.tool.McpToolUtils.resolveAgent;
 import static org.osgi.service.component.annotations.ReferenceCardinality.OPTIONAL;
 import static org.osgi.service.component.annotations.ReferencePolicyOption.GREEDY;
 
@@ -32,7 +33,10 @@ import com.osgifx.console.propertytypes.McpToolDef;
 import com.osgifx.console.supervisor.Supervisor;
 
 @Component
-@McpToolDef(name = "capture_heap_dump", description = "Captures a HPROF heap dump from the remote JVM. Returns the binary dump as a Base64 encoded string. WARNING: This can be very large.")
+@McpToolDef(
+    name = "capture_heap_dump",
+    description = "Captures an HPROF heap dump from the remote JVM. Specify 'outputPath' to save the GZIP-compressed dump directly on the remote device (recommended), or omit it to return Base64 bytes."
+)
 public class CaptureHeapDumpTool implements McpTool {
 
     @Reference(cardinality = OPTIONAL, policyOption = GREEDY)
@@ -48,16 +52,24 @@ public class CaptureHeapDumpTool implements McpTool {
 
     @Override
     public Map<String, Object> inputSchema() {
-        return McpToolSchema.builder().build();
+        return McpToolSchema.builder()
+                .optionalArg("outputPath", "string",
+                        "Optional path on the remote agent filesystem to save the GZIP-compressed heap dump locally")
+                .build();
     }
 
     @Override
     public Object execute(final Map<String, Object> args) throws Exception {
         logger.atInfo().log("Executing CaptureHeapDumpTool");
-        final var agent = supervisor.getAgent();
+        final var agent = resolveAgent(supervisor);
         if (agent == null) {
             logger.atWarning().log("Agent is not connected");
             return new byte[0];
+        }
+        final var outputPath = args == null ? null : (String) args.get("outputPath");
+        if (outputPath != null && !outputPath.isBlank()) {
+            final var savedPath = agent.createHeapdumpLocally(outputPath.strip());
+            return "Heap dump saved on remote runtime at: " + savedPath;
         }
         return agent.heapdump();
     }
