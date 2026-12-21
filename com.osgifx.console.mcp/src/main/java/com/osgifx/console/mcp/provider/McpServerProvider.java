@@ -64,7 +64,9 @@ public class McpServerProvider implements McpDataProvider {
     private final McpJsonRpcServer internalServer = new McpJsonRpcServer(createGson());
 
     private static Gson createGson() {
-        return new GsonBuilder().registerTypeHierarchyAdapter(DTO.class, (JsonSerializer<DTO>) (src, _, context) -> {
+        return new GsonBuilder()
+                .disableHtmlEscaping()
+                .registerTypeHierarchyAdapter(DTO.class, (JsonSerializer<DTO>) (src, _, context) -> {
             final JsonObject json = new JsonObject();
             // DTOs have public fields. valid JSON-RPC requires we strictly read them.
             for (final Field field : src.getClass().getFields()) {

@@ -69,7 +69,7 @@ public class McpJsonRpcServerTest {
     }
 
     @Test
-    public void testInitializeDeclaresOnlyToolsCapability() {
+    public void testInitializeDeclaresToolsResourcesAndPromptsCapabilities() {
         final String request  = "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\","
                 + "\"params\":{\"protocolVersion\":\"2025-03-26\"}}";
         final String response = server.handleMessage(request);
@@ -78,8 +78,8 @@ public class McpJsonRpcServerTest {
         final JsonObject capabilities = result.getAsJsonObject("capabilities");
 
         assertTrue(capabilities.has("tools"));
-        assertFalse(capabilities.has("resources"), "resources should not be declared");
-        assertFalse(capabilities.has("prompts"), "prompts should not be declared");
+        assertTrue(capabilities.has("resources"));
+        assertTrue(capabilities.has("prompts"));
     }
 
     @Test
@@ -357,6 +357,90 @@ public class McpJsonRpcServerTest {
         final JsonObject json = JsonParser.parseString(response).getAsJsonObject();
         
         assertNotNull(json.get("result"), "Response should be present");
+    }
+
+    @Test
+    public void resourcesListTemplatesAndReadSupportStaticAndTemplatedUris() {
+        server.registerResource("osgifx://bundles", "OSGi Bundles", "All bundles", "application/json",
+                () -> List.of(Map.of("id", 0, "symbolicName", "system.bundle")));
+        server.registerResourceTemplate("osgifx://bundles/{bundleId}", "Bundle Details", "Single bundle",
+                "application/json", uri -> {
+                    if (!uri.startsWith("osgifx://bundles/")) {
+                        return null;
+                    }
+                    final String id = uri.substring("osgifx://bundles/".length());
+                    if ("999".equals(id)) {
+                        throw new McpJsonRpcServer.ResourceNotFoundException(uri);
+                    }
+                    return Map.of("bundleId", id);
+                });
+
+        // 1. resources/list
+        final var listRes = JsonParser
+                .parseString(server.handleMessage("{\"jsonrpc\":\"2.0\",\"id\":10,\"method\":\"resources/list\"}"))
+                .getAsJsonObject().getAsJsonObject("result").getAsJsonArray("resources");
+        assertEquals(1, listRes.size());
+        assertEquals("osgifx://bundles", listRes.get(0).getAsJsonObject().get("uri").getAsString());
+
+        // 2. resources/templates/list
+        final var tmplRes = JsonParser
+                .parseString(server.handleMessage(
+                        "{\"jsonrpc\":\"2.0\",\"id\":11,\"method\":\"resources/templates/list\"}"))
+                .getAsJsonObject().getAsJsonObject("result").getAsJsonArray("resourceTemplates");
+        assertEquals(1, tmplRes.size());
+        assertEquals("osgifx://bundles/{bundleId}", tmplRes.get(0).getAsJsonObject().get("uriTemplate").getAsString());
+
+        // 3. resources/read (static URI)
+        final var readStatic = JsonParser
+                .parseString(server.handleMessage(
+                        "{\"jsonrpc\":\"2.0\",\"id\":12,\"method\":\"resources/read\",\"params\":{\"uri\":\"osgifx://bundles\"}}"))
+                .getAsJsonObject().getAsJsonObject("result").getAsJsonArray("contents").get(0).getAsJsonObject();
+        assertEquals("osgifx://bundles", readStatic.get("uri").getAsString());
+        assertTrue(readStatic.get("text").getAsString().contains("system.bundle"));
+
+        // 4. resources/read (URI template)
+        final var readTmpl = JsonParser
+                .parseString(server.handleMessage(
+                        "{\"jsonrpc\":\"2.0\",\"id\":13,\"method\":\"resources/read\",\"params\":{\"uri\":\"osgifx://bundles/42\"}}"))
+                .getAsJsonObject().getAsJsonObject("result").getAsJsonArray("contents").get(0).getAsJsonObject();
+        assertTrue(readTmpl.get("text").getAsString().contains("\"bundleId\":\"42\""));
+
+        // 5. resources/read unknown -> -32002
+        final var notFound = JsonParser
+                .parseString(server.handleMessage(
+                        "{\"jsonrpc\":\"2.0\",\"id\":14,\"method\":\"resources/read\",\"params\":{\"uri\":\"osgifx://bundles/999\"}}"))
+                .getAsJsonObject().getAsJsonObject("error");
+        assertEquals(-32002, notFound.get("code").getAsInt());
+    }
+
+    @Test
+    public void promptsListAndGetValidateRequiredArgumentsAndRenderMessages() {
+        server.registerPrompt("assess_change_impact", "Pre-flight impact simulation",
+                List.of(new McpJsonRpcServer.PromptArgument("target", "Bundle or component", true)),
+                args -> List.of(McpJsonRpcServer.PromptMessage.userText("Assess " + args.get("target"))));
+
+        // 1. prompts/list
+        final var listRes = JsonParser
+                .parseString(server.handleMessage("{\"jsonrpc\":\"2.0\",\"id\":20,\"method\":\"prompts/list\"}"))
+                .getAsJsonObject().getAsJsonObject("result").getAsJsonArray("prompts");
+        assertEquals(1, listRes.size());
+        assertEquals("assess_change_impact", listRes.get(0).getAsJsonObject().get("name").getAsString());
+
+        // 2. prompts/get missing required argument -> -32602
+        final var missingArgErr = JsonParser
+                .parseString(server.handleMessage(
+                        "{\"jsonrpc\":\"2.0\",\"id\":21,\"method\":\"prompts/get\",\"params\":{\"name\":\"assess_change_impact\",\"arguments\":{}}}"))
+                .getAsJsonObject().getAsJsonObject("error");
+        assertEquals(-32602, missingArgErr.get("code").getAsInt());
+
+        // 3. prompts/get valid -> messages returned
+        final var promptRes = JsonParser
+                .parseString(server.handleMessage(
+                        "{\"jsonrpc\":\"2.0\",\"id\":22,\"method\":\"prompts/get\",\"params\":{\"name\":\"assess_change_impact\",\"arguments\":{\"target\":\"com.example.core\"}}}"))
+                .getAsJsonObject().getAsJsonObject("result");
+        assertEquals("Pre-flight impact simulation", promptRes.get("description").getAsString());
+        assertTrue(promptRes.getAsJsonArray("messages").get(0).getAsJsonObject().getAsJsonObject("content")
+                .get("text").getAsString().contains("Assess com.example.core"));
     }
 
     @Test

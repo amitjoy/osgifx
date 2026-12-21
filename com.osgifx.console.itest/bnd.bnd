@@ -8,9 +8,11 @@ Test-Cases              : ${classes;HIERARCHY_INDIRECTLY_ANNOTATED;org.junit.pla
                           ${bundles.required},\
                           ${testing.bundles},\
                           biz.aQute.remote.agent;packages=*,\
+                          com.google.gson,\
                           com.j256.simplelogging:simplelogging;packages=*,\
                           com.osgifx.console.agent.api;version=snapshot;packages=*,\
                           com.osgifx.console.agent;version=snapshot,\
+                          com.osgifx.console.mcp;version=snapshot,\
                           com.osgifx.console.supervisor;version=snapshot,\
                           in.bytehue.messaging.mqtt5.provider,\
                           org.osgi.test.common,\
@@ -19,7 +21,9 @@ Test-Cases              : ${classes;HIERARCHY_INDIRECTLY_ANNOTATED;org.junit.pla
 
 -includepackage         : \
                           com.osgifx.console.api,\
+                          com.osgifx.console.decompiler,\
                           com.osgifx.console.util.configuration,\
+                          com.osgifx.console.util.filter,\
                           in.bytehue.messaging.mqtt5.api,\
                           org.osgi.service.messaging
 
@@ -79,4 +83,5 @@ Import-Package          : \
                           com.osgifx.console.wrapper.mug,\
                           org.apache.aries.component-dsl.component-dsl,\
                           com.osgifx.console.agent;version=snapshot,\
-                          com.osgifx.console.supervisor;version=snapshot
+                          com.osgifx.console.supervisor;version=snapshot,\
+                          com.osgifx.console.mcp;version=snapshot
