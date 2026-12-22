@@ -59,12 +59,41 @@
                   </TableView>
                </content>
           </Tab>
+          <Tab text="Resources">
+               <content>
+                  <TableView style="-fx-table-cell-border-color: transparent;" fx:id="resourcesTable">
+                    <columns>
+                      <TableColumn fx:id="resourceUriColumn" text="URI / Template" />
+                      <TableColumn style="-fx-alignment: CENTER;" fx:id="resourceKindColumn" text="Type" />
+                      <TableColumn style="-fx-alignment: CENTER;" fx:id="resourceMimeTypeColumn" text="MIME Type" />
+                      <TableColumn fx:id="resourceDescriptionColumn" text="Description" />
+                    </columns>
+                     <columnResizePolicy>
+                        <TableView fx:constant="CONSTRAINED_RESIZE_POLICY_ALL_COLUMNS" />
+                     </columnResizePolicy>
+                  </TableView>
+               </content>
+          </Tab>
+          <Tab text="Prompts">
+               <content>
+                  <TableView style="-fx-table-cell-border-color: transparent;" fx:id="promptsTable">
+                    <columns>
+                      <TableColumn fx:id="promptNameColumn" text="Prompt Name" />
+                      <TableColumn fx:id="promptArgumentsColumn" text="Arguments" />
+                      <TableColumn fx:id="promptDescriptionColumn" text="Description" />
+                    </columns>
+                     <columnResizePolicy>
+                        <TableView fx:constant="CONSTRAINED_RESIZE_POLICY_ALL_COLUMNS" />
+                     </columnResizePolicy>
+                  </TableView>
+               </content>
+          </Tab>
           <Tab text="Logs">
                <content>
                   <TableView style="-fx-table-cell-border-color: transparent;" fx:id="logsTable">
                     <columns>
                       <TableColumn style="-fx-alignment: CENTER;" fx:id="timestampColumn" text="Timestamp" />
-                      <TableColumn style="-fx-alignment: CENTER;" fx:id="typeColumn" text="Tool" />
+                      <TableColumn style="-fx-alignment: CENTER;" fx:id="typeColumn" text="Type" />
                     </columns>
                      <columnResizePolicy>
                         <TableView fx:constant="CONSTRAINED_RESIZE_POLICY_ALL_COLUMNS" />

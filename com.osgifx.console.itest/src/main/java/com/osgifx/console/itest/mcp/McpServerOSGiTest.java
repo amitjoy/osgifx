@@ -129,13 +129,17 @@ public class McpServerOSGiTest {
         assertEquals(mcpPort, mcpServer.getPort());
         assertTrue(mcpServer.isAuthEnabled());
 
-        // Wait until SCR binds all 59 McpTool DS components
+        // Wait until SCR binds all 59 McpTool DS components and registers built-in resources/prompts
         final long toolsDeadline = System.currentTimeMillis() + 5_000L;
-        while (mcpDataProvider.tools().size() < 59 && System.currentTimeMillis() < toolsDeadline) {
+        while ((mcpDataProvider.tools().size() < 59 || mcpDataProvider.resources().size() < 25
+                || mcpDataProvider.prompts().size() < 4) && System.currentTimeMillis() < toolsDeadline) {
             Thread.sleep(10L);
         }
         assertEquals(59, mcpDataProvider.tools().size(),
                 "Expected all 59 registered MCP tools, found: " + mcpDataProvider.tools().size());
+        assertEquals(25, mcpDataProvider.resources().size(),
+                "Expected 25 registered MCP resources/templates (18 static + 7 templates)");
+        assertEquals(4, mcpDataProvider.prompts().size(), "Expected 4 registered MCP prompts");
 
         mcpServer.start();
         try {

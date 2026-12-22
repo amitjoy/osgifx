@@ -185,7 +185,24 @@ public class McpBuiltinContentRegistrarTest {
         assertTrue(triagePrompt.contains("osgifx://capabilities"));
         assertTrue(triagePrompt.contains("jaxrs"));
 
+        // 4. Verify McpDataProvider exposes both static resources + URI templates (25) and prompts (4) for the UI
+        final var uiResources = mcpProvider.resources();
+        assertEquals(25, uiResources.size());
+        assertEquals(18, uiResources.stream().filter(r -> !r.isTemplate).count());
+        assertEquals(7, uiResources.stream().filter(r -> r.isTemplate).count());
+
+        final var uiPrompts = mcpProvider.prompts();
+        assertEquals(4, uiPrompts.size());
+        final var impactPrompt = uiPrompts.stream().filter(p -> "assess_change_impact".equals(p.name)).findFirst()
+                .orElseThrow();
+        assertEquals(3, impactPrompt.arguments.size());
+        assertTrue(impactPrompt.arguments.get(0).required);
+        assertTrue(impactPrompt.arguments.get(1).required);
+        assertTrue(!impactPrompt.arguments.get(2).required);
+
         registrar.deactivate();
+        assertEquals(0, mcpProvider.resources().size());
+        assertEquals(0, mcpProvider.prompts().size());
     }
 
     private String readResourceText(final String uri) {

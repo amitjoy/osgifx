@@ -20,14 +20,16 @@ import java.util.List;
 import org.osgi.annotation.versioning.ProviderType;
 
 import com.osgifx.console.mcp.dto.McpLogEntryDTO;
+import com.osgifx.console.mcp.dto.McpPromptDTO;
+import com.osgifx.console.mcp.dto.McpResourceDTO;
 import com.osgifx.console.mcp.dto.McpToolDTO;
 
 @ProviderType
 /**
  * Provides read-only access to MCP (Model Context Protocol) server metadata for UI/clients.
  * <p>
- * Implementations are expected to return snapshots of the currently registered tools and the
- * server log entries.
+ * Implementations are expected to return snapshots of the currently registered tools,
+ * resources/URI templates, prompts, and server log entries.
  */
 public interface McpDataProvider {
 
@@ -37,6 +39,24 @@ public interface McpDataProvider {
      * @return a list of tool DTOs
      */
     List<McpToolDTO> tools();
+
+    /**
+     * Returns a snapshot of the currently registered MCP resources and URI templates.
+     *
+     * @return a list of resource DTOs
+     */
+    default List<McpResourceDTO> resources() {
+        return List.of();
+    }
+
+    /**
+     * Returns a snapshot of the currently registered MCP prompts.
+     *
+     * @return a list of prompt DTOs
+     */
+    default List<McpPromptDTO> prompts() {
+        return List.of();
+    }
 
     /**
      * Returns a snapshot of the current MCP server log entries.

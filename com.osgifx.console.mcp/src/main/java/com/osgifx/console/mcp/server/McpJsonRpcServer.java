@@ -59,6 +59,12 @@ public class McpJsonRpcServer {
     public record PromptArgument(String name, String description, boolean required) {
     }
 
+    public record ResourceSnapshot(String uri, String name, String description, String mimeType, boolean isTemplate) {
+    }
+
+    public record PromptSnapshot(String name, String description, List<PromptArgument> arguments) {
+    }
+
     public record PromptMessage(String role, Map<String, Object> content) {
         public static PromptMessage userText(final String text) {
             return new PromptMessage("user", Map.of("type", "text", "text", text));
@@ -159,6 +165,19 @@ public class McpJsonRpcServer {
         resourceTemplates.clear();
     }
 
+    public List<ResourceSnapshot> getResources() {
+        final List<ResourceSnapshot> list = new ArrayList<>();
+        synchronized (this) {
+            for (final ResourceRegistration r : resources.values()) {
+                list.add(new ResourceSnapshot(r.uri(), r.name(), r.description(), r.mimeType(), false));
+            }
+        }
+        for (final ResourceTemplateRegistration rt : resourceTemplates) {
+            list.add(new ResourceSnapshot(rt.uriTemplate(), rt.name(), rt.description(), rt.mimeType(), true));
+        }
+        return list;
+    }
+
     public synchronized void registerPrompt(final String name,
                                             final String description,
                                             final List<PromptArgument> arguments,
@@ -175,6 +194,14 @@ public class McpJsonRpcServer {
 
     public synchronized void clearPrompts() {
         prompts.clear();
+    }
+
+    public synchronized List<PromptSnapshot> getPrompts() {
+        final List<PromptSnapshot> list = new ArrayList<>(prompts.size());
+        for (final PromptRegistration p : prompts.values()) {
+            list.add(new PromptSnapshot(p.name(), p.description(), p.arguments()));
+        }
+        return list;
     }
 
     private void sendNotification(final String method) {

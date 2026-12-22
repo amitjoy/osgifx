@@ -29,8 +29,9 @@ The MCP server is built into the **OSGi.fx** application.
 *   **Start/Stop:** Use the toggle button to control the server.
     *   **Auto-Stop:** The server automatically stops if the connection to the OSGi Agent is lost.
 *   **Bearer Token:** Editable while the server is stopped; when configured, the status indicator shows `Status: RUNNING (Auth: Bearer)` and **Configuration Info** includes the `Authorization` header snippet.
+*   **Capability Explorer Tabs (`Tools`, `Resources`, `Prompts`):** Browse, filter, and expand every registered MCP tool (input schema), read-only `osgifx://` snapshot/URI template, and diagnostic prompt (`/slash` command + arguments).
 *   **Logs:**
-    *   **Refresh Logs:** Updates the log view (only enabled when server is running).
+    *   **Refresh Logs:** Updates the JSON-RPC request/response log view (only enabled when server is running).
     *   **Clear Logs:** Clears the current log view.
 
 ### 3. Client Configuration (Streamable HTTP & SSE)

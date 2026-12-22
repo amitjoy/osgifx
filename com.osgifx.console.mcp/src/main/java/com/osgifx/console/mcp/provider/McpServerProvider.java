@@ -40,6 +40,9 @@ import com.osgifx.console.mcp.McpTool;
 import com.osgifx.console.mcp.data.McpDataProvider;
 import com.osgifx.console.mcp.dto.McpLogEntryDTO;
 import com.osgifx.console.mcp.dto.McpLogEntryType;
+import com.osgifx.console.mcp.dto.McpPromptArgumentDTO;
+import com.osgifx.console.mcp.dto.McpPromptDTO;
+import com.osgifx.console.mcp.dto.McpResourceDTO;
 import com.osgifx.console.mcp.dto.McpToolDTO;
 import com.osgifx.console.mcp.server.McpJsonRpcServer;
 
@@ -152,6 +155,44 @@ public class McpServerProvider implements McpDataProvider {
             toolDTOs.add(dto);
         }
         return toolDTOs;
+    }
+
+    @Override
+    public List<McpResourceDTO> resources() {
+        final var                  registeredResources = internalServer.getResources();
+        final List<McpResourceDTO> resourceDTOs        = new ArrayList<>(registeredResources.size());
+        for (final var resource : registeredResources) {
+            final var dto = new McpResourceDTO();
+            dto.uri         = resource.uri();
+            dto.name        = resource.name() != null ? resource.name() : "";
+            dto.description = resource.description() != null ? resource.description() : "";
+            dto.mimeType    = resource.mimeType() != null ? resource.mimeType() : "application/json";
+            dto.isTemplate  = resource.isTemplate();
+            resourceDTOs.add(dto);
+        }
+        return resourceDTOs;
+    }
+
+    @Override
+    public List<McpPromptDTO> prompts() {
+        final var                registeredPrompts = internalServer.getPrompts();
+        final List<McpPromptDTO> promptDTOs        = new ArrayList<>(registeredPrompts.size());
+        for (final var prompt : registeredPrompts) {
+            final var dto = new McpPromptDTO();
+            dto.name        = prompt.name();
+            dto.description = prompt.description() != null ? prompt.description() : "";
+            final List<McpPromptArgumentDTO> argDTOs = new ArrayList<>(prompt.arguments().size());
+            for (final var arg : prompt.arguments()) {
+                final var argDto = new McpPromptArgumentDTO();
+                argDto.name        = arg.name();
+                argDto.description = arg.description() != null ? arg.description() : "";
+                argDto.required    = arg.required();
+                argDTOs.add(argDto);
+            }
+            dto.arguments = argDTOs;
+            promptDTOs.add(dto);
+        }
+        return promptDTOs;
     }
 
     @Override
