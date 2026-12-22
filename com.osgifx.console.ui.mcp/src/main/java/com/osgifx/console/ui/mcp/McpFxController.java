@@ -16,6 +16,9 @@
 package com.osgifx.console.ui.mcp;
 
 import java.io.IOException;
+import java.security.SecureRandom;
+import java.util.Base64;
+import java.util.List;
 
 import javax.inject.Inject;
 import javax.inject.Named;
@@ -40,8 +43,11 @@ import com.osgifx.console.mcp.FxMcpServer;
 import com.osgifx.console.mcp.data.McpDataProvider;
 import com.osgifx.console.ui.mcp.dialog.McpConfigDialog;
 import com.osgifx.console.ui.mcp.dto.McpLogDTO;
+import com.osgifx.console.ui.mcp.dto.McpPromptFxDTO;
+import com.osgifx.console.ui.mcp.dto.McpResourceFxDTO;
 import com.osgifx.console.ui.mcp.dto.McpToolDTO;
 import com.osgifx.console.util.fx.Fx;
+import com.osgifx.console.util.fx.PeekablePasswordField;
 
 import javafx.collections.FXCollections;
 import javafx.collections.ObservableList;
@@ -53,6 +59,8 @@ import javafx.scene.control.TableColumn;
 import javafx.scene.control.TableView;
 import javafx.scene.image.Image;
 import javafx.scene.image.ImageView;
+import javafx.scene.input.Clipboard;
+import javafx.scene.input.ClipboardContent;
 import javafx.scene.layout.BorderPane;
 import javafx.scene.layout.GridPane;
 
@@ -69,6 +77,10 @@ public final class McpFxController {
     @FXML
     private Button                          actionButton;
     @FXML
+    private PeekablePasswordField           authTokenField;
+    @FXML
+    private Button                          generateTokenButton;
+    @FXML
     private Button                          refreshLogsButton;
     @FXML
     private Button                          clearLogsButton;
@@ -77,17 +89,35 @@ public final class McpFxController {
     @FXML
     private Label                           statusLabel;
     @FXML
-    private TableView<McpToolDTO>           toolsTable;
+    private TableView<McpToolDTO>               toolsTable;
     @FXML
-    private TableColumn<McpToolDTO, String> nameColumn;
+    private TableColumn<McpToolDTO, String>     nameColumn;
     @FXML
-    private TableColumn<McpToolDTO, String> descriptionColumn;
+    private TableColumn<McpToolDTO, String>     descriptionColumn;
     @FXML
-    private TableView<McpLogDTO>            logsTable;
+    private TableView<McpResourceFxDTO>         resourcesTable;
     @FXML
-    private TableColumn<McpLogDTO, String>  timestampColumn;
+    private TableColumn<McpResourceFxDTO, String> resourceUriColumn;
     @FXML
-    private TableColumn<McpLogDTO, String>  typeColumn;
+    private TableColumn<McpResourceFxDTO, String> resourceKindColumn;
+    @FXML
+    private TableColumn<McpResourceFxDTO, String> resourceMimeTypeColumn;
+    @FXML
+    private TableColumn<McpResourceFxDTO, String> resourceDescriptionColumn;
+    @FXML
+    private TableView<McpPromptFxDTO>           promptsTable;
+    @FXML
+    private TableColumn<McpPromptFxDTO, String> promptNameColumn;
+    @FXML
+    private TableColumn<McpPromptFxDTO, String> promptArgumentsColumn;
+    @FXML
+    private TableColumn<McpPromptFxDTO, String> promptDescriptionColumn;
+    @FXML
+    private TableView<McpLogDTO>                logsTable;
+    @FXML
+    private TableColumn<McpLogDTO, String>      timestampColumn;
+    @FXML
+    private TableColumn<McpLogDTO, String>      typeColumn;
 
     @Inject
     @Optional
@@ -108,20 +138,30 @@ public final class McpFxController {
     @Optional
     private FxMcpServer       fxMcpServer;
 
-    private final ObservableList<McpToolDTO> tools = FXCollections.observableArrayList();
-    private final ObservableList<McpLogDTO>  logs  = FXCollections.observableArrayList();
-    private final Gson                       gson  = new GsonBuilder().setPrettyPrinting().create();
-    private TableRowDataFeatures<McpToolDTO> previouslyExpandedTool;
-    private TableRowDataFeatures<McpLogDTO>  previouslyExpandedLog;
-    private boolean                          isInitialized;
+    private final ObservableList<McpToolDTO>       tools        = FXCollections.observableArrayList();
+    private final ObservableList<McpResourceFxDTO> resources    = FXCollections.observableArrayList();
+    private final ObservableList<McpPromptFxDTO>   prompts      = FXCollections.observableArrayList();
+    private final ObservableList<McpLogDTO>        logs         = FXCollections.observableArrayList();
+    private final Gson                             gson         = new GsonBuilder().setPrettyPrinting()
+            .disableHtmlEscaping().create();
+    private static final SecureRandom              TOKEN_RANDOM = new SecureRandom();
+    private TableRowDataFeatures<McpToolDTO>       previouslyExpandedTool;
+    private TableRowDataFeatures<McpResourceFxDTO> previouslyExpandedResource;
+    private TableRowDataFeatures<McpPromptFxDTO>   previouslyExpandedPrompt;
+    private TableRowDataFeatures<McpLogDTO>        previouslyExpandedLog;
+    private boolean                                isInitialized;
 
     @FXML
     public void initialize() {
         initButtonIcons();
         if (!isConnected) {
             Fx.addTablePlaceholderWhenDisconnected(toolsTable);
+            Fx.addTablePlaceholderWhenDisconnected(resourcesTable);
+            Fx.addTablePlaceholderWhenDisconnected(promptsTable);
             Fx.addTablePlaceholderWhenDisconnected(logsTable);
             actionButton.setDisable(true);
+            authTokenField.setDisable(true);
+            generateTokenButton.setDisable(true);
             refreshLogsButton.setDisable(true);
             clearLogsButton.setDisable(true);
             statusLabel.setDisable(true);
@@ -131,6 +171,8 @@ public final class McpFxController {
             if (!isInitialized) {
                 if (mcpDataProvider == null) {
                     actionButton.setDisable(true);
+                    authTokenField.setDisable(true);
+                    generateTokenButton.setDisable(true);
                     refreshLogsButton.setDisable(true);
                     clearLogsButton.setDisable(true);
                     statusLabel.setText("Status: UNAVAILABLE");
@@ -139,6 +181,8 @@ public final class McpFxController {
                 }
                 if (fxMcpServer == null) {
                     actionButton.setDisable(true);
+                    authTokenField.setDisable(true);
+                    generateTokenButton.setDisable(true);
                     refreshLogsButton.setDisable(true);
                     clearLogsButton.setDisable(true);
                     statusLabel.setText("Status: UNAVAILABLE");
@@ -146,11 +190,15 @@ public final class McpFxController {
                     return;
                 }
                 initToolsTable();
+                initResourcesTable();
+                initPromptsTable();
                 initLogsTable();
-                Fx.disableSelectionModel(toolsTable, logsTable);
+                Fx.disableSelectionModel(toolsTable, resourcesTable, promptsTable, logsTable);
                 isInitialized = true;
             }
             updateTools();
+            updateResources();
+            updatePrompts();
             updateLogs();
             updateStatus();
             logger.atDebug().log("FXML controller has been initialized");
@@ -204,6 +252,87 @@ public final class McpFxController {
             });
         } catch (final IOException e) {
             logger.atError().withException(e).log("Cannot load tools expander FXML");
+        }
+    }
+
+    private void initResourcesTable() {
+        final var nestedLoader = new FXMLLoader();
+        nestedLoader.setLocation(bundleContext.getBundle().getResource("/fxml/resource-expander-column-content.fxml"));
+        nestedLoader.setControllerFactory(c -> ContextInjectionFactory.make(c, eclipseContext));
+        try {
+            final var expandedNode = (GridPane) nestedLoader.load();
+            final var controller   = (ResourceDetailsFxController) nestedLoader.getController();
+
+            final var expanderColumn = new TableRowExpanderColumn<McpResourceFxDTO>(current -> {
+                if (previouslyExpandedResource != null && current.getValue() == previouslyExpandedResource.getValue()) {
+                    return expandedNode;
+                }
+                if (previouslyExpandedResource != null && previouslyExpandedResource.isExpanded()) {
+                    previouslyExpandedResource.toggleExpanded();
+                }
+                controller.initControls(current.getValue());
+                previouslyExpandedResource = current;
+                return expandedNode;
+            });
+
+            expanderColumn.setPrefWidth(48);
+            expanderColumn.setMaxWidth(48);
+            expanderColumn.setMinWidth(48);
+
+            resourceUriColumn.setCellValueFactory(cellData -> cellData.getValue().uriProperty());
+            resourceKindColumn.setCellValueFactory(cellData -> cellData.getValue().kindProperty());
+            resourceMimeTypeColumn.setCellValueFactory(cellData -> cellData.getValue().mimeTypeProperty());
+            resourceDescriptionColumn.setCellValueFactory(cellData -> cellData.getValue().descriptionProperty());
+
+            threadSync.asyncExec(() -> {
+                resourcesTable.getColumns().add(0, expanderColumn);
+                resourcesTable.setItems(resources);
+                TableFilter.forTableView(resourcesTable).lazy(true).apply();
+            });
+        } catch (final IOException e) {
+            logger.atError().withException(e).log("Cannot load resources expander FXML");
+        }
+    }
+
+    private void initPromptsTable() {
+        final var nestedLoader = new FXMLLoader();
+        nestedLoader.setLocation(bundleContext.getBundle().getResource("/fxml/prompt-expander-column-content.fxml"));
+        nestedLoader.setControllerFactory(c -> ContextInjectionFactory.make(c, eclipseContext));
+        try {
+            final var expandedNode = (GridPane) nestedLoader.load();
+            final var controller   = (PromptDetailsFxController) nestedLoader.getController();
+
+            final var expanderColumn = new TableRowExpanderColumn<McpPromptFxDTO>(current -> {
+                if (previouslyExpandedPrompt != null && current.getValue() == previouslyExpandedPrompt.getValue()) {
+                    return expandedNode;
+                }
+                if (previouslyExpandedPrompt != null && previouslyExpandedPrompt.isExpanded()) {
+                    previouslyExpandedPrompt.toggleExpanded();
+                }
+                controller.initControls(current.getValue());
+                previouslyExpandedPrompt = current;
+                return expandedNode;
+            });
+
+            expanderColumn.setPrefWidth(48);
+            expanderColumn.setMaxWidth(48);
+            expanderColumn.setMinWidth(48);
+
+            promptNameColumn.setCellValueFactory(cellData -> cellData.getValue().nameProperty());
+            promptArgumentsColumn.setCellValueFactory(cellData -> cellData.getValue().argumentsSummaryProperty());
+            promptDescriptionColumn.setCellValueFactory(cellData -> cellData.getValue().descriptionProperty());
+
+            threadSync.asyncExec(() -> {
+                promptsTable.getColumns().add(0, expanderColumn);
+                promptsTable.setItems(prompts);
+                TableFilter.forTableView(promptsTable).lazy(true).apply();
+                threadSync.asyncExec(() -> {
+                    promptsTable.getSortOrder().add(promptNameColumn);
+                    promptsTable.sort();
+                });
+            });
+        } catch (final IOException e) {
+            logger.atError().withException(e).log("Cannot load prompts expander FXML");
         }
     }
 
@@ -263,6 +392,33 @@ public final class McpFxController {
         tools.addAll(newTools);
     }
 
+    private void updateResources() {
+        if (mcpDataProvider == null) {
+            return;
+        }
+        final var registeredResources = mcpDataProvider.resources();
+        final var newResources        = registeredResources.stream().map(McpResourceFxDTO::new).toList();
+
+        resourcesTable.getSelectionModel().clearSelection();
+        resources.clear();
+        resources.addAll(newResources);
+    }
+
+    private void updatePrompts() {
+        if (mcpDataProvider == null) {
+            return;
+        }
+        final var registeredPrompts = mcpDataProvider.prompts();
+        final var newPrompts        = registeredPrompts.stream()
+                .map(prompt -> new McpPromptFxDTO(prompt,
+                        gson.toJson(prompt.arguments != null ? prompt.arguments : List.of())))
+                .toList();
+
+        promptsTable.getSelectionModel().clearSelection();
+        prompts.clear();
+        prompts.addAll(newPrompts);
+    }
+
     private void updateLogs() {
         if (mcpDataProvider == null) {
             return;
@@ -278,11 +434,14 @@ public final class McpFxController {
     private void updateStatus() {
         final var isStarted = Boolean.getBoolean("is_started_mcp");
         if (isStarted) {
-            statusLabel.setText("Status: RUNNING");
+            final var authSuffix = fxMcpServer != null && fxMcpServer.isAuthEnabled() ? " (Auth: Bearer)" : "";
+            statusLabel.setText("Status: RUNNING" + authSuffix);
             statusLabel.setStyle("-fx-text-fill: green; -fx-font-weight: bold;");
             actionButton.setText("Stop MCP Server");
             actionButton.setGraphic(createIcon("/graphic/icons/stop.png"));
             actionButton.setOnAction(_ -> stopServer());
+            authTokenField.setDisable(true);
+            generateTokenButton.setDisable(true);
             refreshLogsButton.setDisable(false);
             clearLogsButton.setDisable(false);
         } else {
@@ -291,14 +450,18 @@ public final class McpFxController {
             actionButton.setText("Start MCP Server");
             actionButton.setGraphic(createIcon("/graphic/icons/start.png"));
             actionButton.setOnAction(_ -> startServer());
+            authTokenField.setDisable(false);
+            generateTokenButton.setDisable(false);
             refreshLogsButton.setDisable(true);
             clearLogsButton.setDisable(true);
         }
     }
 
     private void startServer() {
+        final var configuredToken = authTokenField != null ? authTokenField.getText() : null;
         executor.runAsync(() -> {
             try {
+                fxMcpServer.setAuthToken(configuredToken);
                 fxMcpServer.start();
                 System.setProperty("is_started_mcp", "true");
                 threadSync.asyncExec(() -> {
@@ -314,6 +477,20 @@ public final class McpFxController {
                 });
             }
         });
+    }
+
+    @FXML
+    private void generateToken() {
+        final byte[] randomBytes = new byte[24];
+        TOKEN_RANDOM.nextBytes(randomBytes);
+        final String token = Base64.getUrlEncoder().withoutPadding().encodeToString(randomBytes);
+        authTokenField.setText(token);
+
+        final var clipboardContent = new ClipboardContent();
+        clipboardContent.putString(token);
+        Clipboard.getSystemClipboard().setContent(clipboardContent);
+
+        Fx.showSuccessNotification("MCP Authentication", "Generated Bearer token and copied to clipboard");
     }
 
     private void stopServer() {
@@ -356,7 +533,11 @@ public final class McpFxController {
         ContextInjectionFactory.inject(dialog, eclipseContext);
         logger.atDebug().log("Injected MCP config dialog to eclipse context");
 
-        dialog.init();
+        final int     port        = fxMcpServer != null ? fxMcpServer.getPort() : 8080;
+        final boolean hasUiToken  = authTokenField != null && authTokenField.getText() != null
+                && !authTokenField.getText().isBlank();
+        final boolean authEnabled = (fxMcpServer != null && fxMcpServer.isAuthEnabled()) || hasUiToken;
+        dialog.init(port, authEnabled);
         dialog.showAndWait();
     }
 

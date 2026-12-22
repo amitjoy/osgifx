@@ -28,6 +28,7 @@ import com.osgifx.console.util.fx.Fx;
 import javafx.fxml.FXMLLoader;
 import javafx.scene.control.ButtonType;
 import javafx.scene.control.Dialog;
+import javafx.scene.control.TextArea;
 import javafx.stage.StageStyle;
 
 public final class McpConfigDialog extends Dialog<Void> {
@@ -40,6 +41,10 @@ public final class McpConfigDialog extends Dialog<Void> {
     private BundleContext context;
 
     public void init() {
+        init(8080, false);
+    }
+
+    public void init(final int port, final boolean authEnabled) {
         final var dialogPane = getDialogPane();
         initStyle(StageStyle.UNDECORATED);
 
@@ -47,7 +52,36 @@ public final class McpConfigDialog extends Dialog<Void> {
         dialogPane.getButtonTypes().addAll(ButtonType.CLOSE);
 
         final var content = Fx.loadFXML(loader, context, "/fxml/mcp-config-dialog.fxml");
+        if (content != null && content.lookup("#configSnippetArea") instanceof TextArea snippetArea) {
+            snippetArea.setText(buildSnippet(port, authEnabled));
+        }
         dialogPane.setContent(content);
+    }
+
+    static String buildSnippet(final int port, final boolean authEnabled) {
+        if (authEnabled) {
+            return String.format("""
+                    {
+                       "OSGifx": {
+                          "serverUrl": "http://localhost:%d/mcp",
+                          "type": "sse",
+                          "headers": {
+                             "Authorization": "Bearer <YOUR_BEARER_TOKEN>"
+                          },
+                          "disabled": false,
+                          "disabledTools": []
+                       }
+                    }""", port);
+        }
+        return String.format("""
+                {
+                   "OSGifx": {
+                      "serverUrl": "http://localhost:%d/mcp",
+                      "type": "sse",
+                      "disabled": false,
+                      "disabledTools": []
+                   }
+                }""", port);
     }
 
 }

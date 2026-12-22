@@ -37,4 +37,36 @@ public interface FxMcpServer {
      */
     void stop() throws Exception;
 
+    /**
+     * Returns the HTTP port configured for the MCP server.
+     *
+     * @return the configured TCP port
+     * @since 1.1
+     */
+    default int getPort() {
+        return 8080;
+    }
+
+    /**
+     * Configures or clears the optional Bearer token required in the HTTP
+     * {@code Authorization} header. Passing {@code null} or a blank string
+     * disables Bearer token authentication.
+     *
+     * @param authToken the Bearer token, or {@code null}/blank to disable authentication
+     * @since 1.1
+     */
+    default void setAuthToken(final String authToken) {
+        // default no-op
+    }
+
+    /**
+     * Returns whether Bearer token authentication is currently enabled.
+     *
+     * @return {@code true} if requests must supply a valid Bearer token
+     * @since 1.1
+     */
+    default boolean isAuthEnabled() {
+        return false;
+    }
+
 }
